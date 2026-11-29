@@ -61,7 +61,13 @@ export class TaskTracker {
     this.push();
   }
 
-  progress(bytesDone: number, bytesTotal: number) {
+  /** `detail` names the phase (e.g. downloading, installing); a new phase starts a fresh speed estimate. */
+  progress(bytesDone: number, bytesTotal: number, detail?: string) {
+    if (detail !== undefined && detail !== this.task.detail) {
+      this.task = { ...this.task, detail, rateBps: undefined };
+      this.lastT = this.ctx.clock.now();
+      this.lastBytes = bytesDone;
+    }
     const t = this.ctx.clock.now();
     const dt = (t - this.lastT) / 1000;
     let rate = this.task.rateBps;

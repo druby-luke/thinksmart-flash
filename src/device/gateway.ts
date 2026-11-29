@@ -18,7 +18,8 @@ export interface AdbSession {
   getprop(key: string): Promise<string>;
   /** Runs a shell command, resolves with stdout + exit code. */
   shell(command: string): Promise<{ stdout: string; exitCode: number }>;
-  install(apk: { name: string; bytes: number; sha256: string }, onProgress?: OnProgress): Promise<void>;
+  /** Installs (or updates, keeping data) an APK. `data` holds the verified bytes; the simulator needs none. */
+  install(apk: { name: string; bytes: number; sha256: string; data?: Uint8Array }, onProgress?: OnProgress): Promise<void>;
   reboot(target?: 'bootloader'): Promise<void>;
 }
 

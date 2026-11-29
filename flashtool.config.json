@@ -3,5 +3,6 @@
   "flashDir": "~/Projects/lenovothinksmart-android-update-ai/flash",
   "backupsDir": "~/Projects/lenovothinksmart-android-update-ai/backups",
   "simBackupsDir": ".sim/backups",
-  "loaderPath": "~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn"
+  "loaderPath": "~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn",
+  "apkDir": "~/ThinkSmartView"
 }

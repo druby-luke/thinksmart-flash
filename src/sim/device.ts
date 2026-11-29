@@ -255,7 +255,19 @@ export class SimGateway implements DeviceGateway {
       this.lockDisabled = true;
       return ok('Lock screen disabled set to true');
     }
-    if ((m = command.match(/^dumpsys package (\S+) \| grep granted=false$/))) {
+    if ((m = command.match(/^dumpsys package (\S+) \| sed -n 's\/\^ \*versionName=\/\/p'$/))) {
+      // Pre-installed KS is an older build, so the simulated setup updates it; Shizuku is the pinned one.
+      if (!this.apps.has(m[1]!)) return ok('');
+      return ok(m[1] === SHIZUKU.pkg ? '13.6.0.r1086.2650830c' : '2026.11.30');
+    }
+    if ((m = command.match(/^cmd appops get (\S+) (\S+)$/))) {
+      return ok(`${m[2]}: ${this.apps.get(m[1]!)?.appops.has(m[2]!) ? 'allow' : 'default'}`);
+    }
+    if ((m = command.match(/^dumpsys package (\S+) \| grep 'android\.permission\.'$/))) {
+      // Every special-access permission is requested in the simulator.
+      return this.apps.has(m[1]!) ? ok(['SYSTEM_ALERT_WINDOW', 'WRITE_SETTINGS', 'PACKAGE_USAGE_STATS', 'REQUEST_INSTALL_PACKAGES', 'MANAGE_EXTERNAL_STORAGE', 'SCHEDULE_EXACT_ALARM'].map((p) => `      android.permission.${p}`).join('\n')) : fail('');
+    }
+    if ((m = command.match(/^dumpsys package (\S+) \| grep '?granted=false'?$/))) {
       const app = this.apps.get(m[1]!);
       if (!app) return fail('');
       const missing = KIOSK_SATELLITE.runtimePermissions.filter((p) => !app.granted.has(p) && !this.scenario.notRequested?.includes(p));
@@ -271,6 +283,10 @@ export class SimGateway implements DeviceGateway {
     }
     if (command === 'pidof shizuku_server') return this.shizukuRunning ? ok('4711') : fail('');
     if (command === KS_IS_DEVICE_OWNER) return this.deviceOwner === KIOSK_SATELLITE.pkg ? ok('') : fail('');
+    if (command === 'dumpsys notification') {
+      const l = this.settings.get('listener');
+      return ok(l ? `  Notification listeners:\n    ComponentInfo{${l.replace('/.', `/${l.split('/')[0]}.`)}}` : '  Notification listeners:');
+    }
     if (command === 'locksettings get-disabled') return ok(String(this.lockDisabled));
     if (command === 'dumpsys deviceidle whitelist') return ok([...this.whitelist].map((p) => `user,${p},10123`).join('\n'));
     return fail(`/system/bin/sh: ${command.split(' ')[0]}: inaccessible or not found`, 127);

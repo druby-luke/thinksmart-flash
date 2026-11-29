@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { homedir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
 import type { BackupSummary } from '../src/host/host.ts';
+import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -20,6 +21,8 @@ interface Config {
   backupsDir: string;
   simBackupsDir: string;
   loaderPath: string;
+  /** Where downloaded APKs are kept (ks/<ver>, shizuku/<ver>), shared with the skill. */
+  apkDir: string;
 }
 
 const expand = (p: string) => resolve(ROOT, p.replace(/^~(?=\/|$)/, homedir()));
@@ -28,7 +31,7 @@ async function loadConfig(): Promise<Config> {
   const base = JSON.parse(await readFile(join(ROOT, 'flashtool.config.json'), 'utf8')) as Config;
   const local = await readFile(join(ROOT, 'flashtool.config.local.json'), 'utf8').then((t) => JSON.parse(t) as Partial<Config>, () => ({}));
   const c = { ...base, ...local };
-  return { ...c, flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: expand(c.simBackupsDir), loaderPath: expand(c.loaderPath) };
+  return { ...c, flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: expand(c.simBackupsDir), loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView') };
 }
 
 const config = await loadConfig();
@@ -60,30 +63,6 @@ async function hashFile(path: string): Promise<string> {
 
 /** Backup files being uploaded: bytes so far + running hash, keyed by "<dir>/<name>". */
 const uploads = new Map<string, { bytes: number; hash: Hash }>();
-
-// ---- GitHub releases (allowlisted repos only, cached for an hour) ------------------------------
-
-const RELEASE_REPOS = { 'kiosk-satellite': 'jxlarrea/kiosk-satellite', shizuku: 'RikkaApps/Shizuku' } as const;
-const releaseCache = new Map<string, { at: number; value: unknown }>();
-
-async function latestKioskSatellite() {
-  const key = 'kiosk-satellite';
-  const hit = releaseCache.get(key);
-  if (hit && Date.now() - hit.at < 3600_000) return hit.value;
-  const r = await fetch(`https://api.github.com/repos/${RELEASE_REPOS[key]}/releases/latest`, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'thinksmart-flash' },
-  });
-  if (!r.ok) throw new Error(`GitHub ${r.status}`);
-  const rel = (await r.json()) as { tag_name: string; assets: { name: string; size: number; digest?: string; browser_download_url: string }[] };
-  const a = rel.assets.find((x) => x.name.endsWith('.arm64-v8a.apk'));
-  const value = a
-    ? { version: rel.tag_name, name: a.name, bytes: a.size, sha256: a.digest?.replace(/^sha256:/, '') ?? null, url: a.browser_download_url }
-    : null;
-  releaseCache.set(key, { at: Date.now(), value });
-  return value;
-}
-
-// ---- API -----------------------------------------------------------------------------------
 
 async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   const sim = url.searchParams.get('sim') === '1';
@@ -128,12 +107,30 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     res.end(bytes);
     return true;
   }
-  if (req.method === 'GET' && url.pathname === '/api/releases/kiosk-satellite') {
+  const apkKey = (k: string | undefined): ApkKey | null => (k === 'kiosk-satellite' || k === 'shizuku' ? k : null);
+  if (req.method === 'GET' && parts[1] === 'releases' && parts.length === 3 && apkKey(parts[2])) {
     try {
-      send(res, 200, await latestKioskSatellite());
+      send(res, 200, await latestRelease(apkKey(parts[2])!));
     } catch (e) {
       send(res, 200, null);
-      console.warn('kiosk-satellite release:', e instanceof Error ? e.message : e);
+      console.warn(`${parts[2]} release:`, e instanceof Error ? e.message : e);
+    }
+    return true;
+  }
+  // APKs: /api/apk/<key>/status starts the (verified) download and reports progress; /api/apk/<key> serves it.
+  if (req.method === 'GET' && parts[1] === 'apk' && apkKey(parts[2])) {
+    const key = apkKey(parts[2])!;
+    try {
+      const st = await ensureApk(config.apkDir, key);
+      if (parts[3] === 'status') {
+        send(res, 200, { release: st.release, state: st.state, bytesDone: st.bytesDone, error: st.error ?? null });
+        return true;
+      }
+      if (st.state !== 'ready') return send(res, 409, { error: `not ready (${st.state})` }), true;
+      res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive', 'content-length': String(st.release.bytes), 'cache-control': 'no-store' });
+      createReadStream(st.path).pipe(res);
+    } catch (e) {
+      send(res, 502, { error: e instanceof Error ? e.message : String(e) });
     }
     return true;
   }

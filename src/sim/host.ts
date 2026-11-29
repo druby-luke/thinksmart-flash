@@ -2,9 +2,9 @@
 // host for tests and for machines without a flash/ folder.
 
 import type { Clock } from '../core/clock.ts';
-import { DEVICE, KNOWN_GOOD_LOADERS } from '../core/device-profile.ts';
+import { DEVICE, KNOWN_GOOD_LOADERS, SHIZUKU_APK } from '../core/device-profile.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
-import type { ApkRelease, BackupSummary, BackupWriter, Host, ImageVerifier } from '../host/host.ts';
+import type { ApkKey, ApkRelease, BackupSummary, BackupWriter, Host, ImageVerifier } from '../host/host.ts';
 import type { SimScenario } from './scenarios.ts';
 
 export function simLoader(kind: SimScenario['loader'] = 'known-good'): LoaderInfo | null {
@@ -88,8 +88,10 @@ export class MemoryHost implements Host {
     };
   }
 
-  async kioskSatelliteRelease(): Promise<ApkRelease> {
-    return { version: '2026.11.37', name: 'kiosk-satellite-2026.11.37.arm64-v8a.apk', bytes: 117967869, sha256: null, url: 'sim://kiosk-satellite' };
+  async apkRelease(key: ApkKey): Promise<ApkRelease> {
+    return key === 'shizuku'
+      ? { ...SHIZUKU_APK }
+      : { version: '2026.11.37', name: 'kiosk-satellite-2026.11.37.arm64-v8a.apk', bytes: 117967869, sha256: 'e8d1c5c97ed711c57b85fd561a3bc536e3eac76325526560c73988be99b3ac7d', url: 'sim://kiosk-satellite' };
   }
 
   async saveReport(tag: string, report: unknown) {

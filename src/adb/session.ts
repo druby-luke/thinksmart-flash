@@ -3,6 +3,8 @@
 
 import { Adb, AdbDaemonTransport, type AdbCredentialStore } from '@yume-chan/adb';
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from '@yume-chan/adb-daemon-webusb';
+import { PackageManager } from '@yume-chan/android-bin';
+import { ReadableStream } from '@yume-chan/stream-extra';
 import { FlashError } from '../core/errors.ts';
 import type { AndroidInfo } from '../core/types.ts';
 import type { AdbSession, OnProgress } from '../device/gateway.ts';
@@ -76,8 +78,29 @@ export class UsbAdbSession implements AdbSession {
     return { stdout: out.replace(/__exit=\d+\s*$/, ''), exitCode: m ? Number(m[1]) : 0 };
   }
 
-  async install(apk: { name: string; bytes: number; sha256: string }, _onProgress?: OnProgress): Promise<void> {
-    throw new FlashError('setup-failed', `Installing ${apk.name} over WebUSB arrives in P5.`, 'untouched');
+  /** Streams the APK to `pm install` (an update keeps the app's data). `data` must already be verified. */
+  async install(apk: { name: string; bytes: number; sha256: string; data?: Uint8Array }, onProgress?: OnProgress): Promise<void> {
+    const data = apk.data;
+    if (!data || data.length !== apk.bytes) throw new FlashError('setup-failed', `No verified bytes for ${apk.name}.`, 'written-verified');
+    const piece = 256 * 1024;
+    let o = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (o >= data.length) {
+          controller.close();
+          return;
+        }
+        const end = Math.min(o + piece, data.length);
+        controller.enqueue(data.subarray(o, end));
+        o = end;
+        onProgress?.({ bytesDone: o, bytesTotal: data.length });
+      },
+    });
+    try {
+      await new PackageManager(this.adb).installStream(data.length, stream);
+    } catch (e) {
+      throw new FlashError('setup-failed', `Installing ${apk.name} failed: ${e instanceof Error ? e.message : e}`, 'written-verified');
+    }
   }
 
   async reboot(target?: 'bootloader'): Promise<void> {

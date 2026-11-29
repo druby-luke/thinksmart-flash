@@ -20,6 +20,9 @@ importers:
       '@yume-chan/adb-daemon-webusb':
         specifier: ^2.3.2
         version: 2.3.2
+      '@yume-chan/android-bin':
+        specifier: ^2.1.0
+        version: 2.1.0
       '@yume-chan/stream-extra':
         specifier: ^2.6.1
         version: 2.6.1
@@ -524,6 +527,9 @@ packages:
 
   '@yume-chan/adb@2.6.4':
     resolution: {integrity: sha512-aaN21ZOLjWW1nC09C21f0yQkCqxkuMWMqheryGEbmGLPhuzIyOhTurJK8cXh5ZnQ+ptdKBexqvoG6zYoul9XPA==}
+
+  '@yume-chan/android-bin@2.1.0':
+    resolution: {integrity: sha512-is97IQwmSTmGCLe8GKO3rRDib2is6Xumo9KzeArgHwizIF0XnpCUm/xIVJLnpifR9PlMyLldDUttTZMTnaNivg==}
 
   '@yume-chan/async@4.2.2':
     resolution: {integrity: sha512-sF4nd/GZKgLVhACPHW2KY6JBiFXVVLZtCy+P42XTM5LPBy57+hj4+jumdEUr46f+MUOQhe8eyiuB1P6QOew/xQ==}
@@ -1103,6 +1109,12 @@ snapshots:
       '@yume-chan/async': 4.2.2
       '@yume-chan/event': 2.0.0
       '@yume-chan/no-data-view': 2.0.0
+      '@yume-chan/stream-extra': 2.6.1
+      '@yume-chan/struct': 2.3.2
+
+  '@yume-chan/android-bin@2.1.0':
+    dependencies:
+      '@yume-chan/adb': 2.6.4
       '@yume-chan/stream-extra': 2.6.1
       '@yume-chan/struct': 2.3.2
 

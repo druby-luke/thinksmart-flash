@@ -3,7 +3,8 @@
 
 import { FlashError } from '../core/errors.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
-import { hashBytes, readableChunks, type ByteSource } from '../image/stream.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { hashBytes, readableChunks, toHex, type ByteSource } from '../image/stream.ts';
 
 export interface BackupSummary {
   dir: string;
@@ -28,6 +29,8 @@ export interface BackupWriter {
   finish(): Promise<BackupSummary>;
 }
 
+export type ApkKey = 'kiosk-satellite' | 'shizuku';
+
 export interface ApkRelease {
   version: string;
   name: string;
@@ -44,7 +47,12 @@ export interface Host {
   setLoaderOverride?(loader: { info: LoaderInfo; bytes: Uint8Array } | null): void;
   findBackup(serial: string): Promise<BackupSummary | null>;
   createBackup(serial: string, label: string): Promise<BackupWriter>;
-  kioskSatelliteRelease(): Promise<ApkRelease | null>;
+  apkRelease(key: ApkKey): Promise<ApkRelease | null>;
+  /**
+   * The APK bytes, checked in the page against the release's sha256 before they are returned.
+   * The companion server downloads and caches it first (progress phase 'download'), then the page loads it.
+   */
+  fetchApk?(key: ApkKey, onProgress: (done: number, total: number, phase: 'download' | 'load') => void, signal?: AbortSignal): Promise<{ release: ApkRelease; data: Uint8Array }>;
   /** The bytes of one image file as stored (sparse files stay sparse; src/image expands them). */
   openImage?(set: ImageSet, file: ImageFile, signal?: AbortSignal): Promise<ByteSource>;
   saveReport(tag: string, report: unknown): Promise<string>;
@@ -153,8 +161,41 @@ export class BrowserHost implements Host {
     return readableChunks(r.body, signal);
   }
 
-  kioskSatelliteRelease(): Promise<ApkRelease | null> {
-    return this.json<ApkRelease | null>('/api/releases/kiosk-satellite');
+  apkRelease(key: ApkKey): Promise<ApkRelease | null> {
+    return this.json<ApkRelease | null>(`/api/releases/${key}`);
+  }
+
+  async fetchApk(key: ApkKey, onProgress: (done: number, total: number, phase: 'download' | 'load') => void, signal?: AbortSignal) {
+    // 1. The server downloads (once) and verifies; poll its progress.
+    for (;;) {
+      signal?.throwIfAborted();
+      const st = await this.json<{ release: ApkRelease; state: string; bytesDone: number; error: string | null }>(`/api/apk/${key}/status`);
+      if (st.state === 'failed') throw new FlashError('setup-failed', st.error ?? `Downloading ${key} failed.`, 'written-verified');
+      onProgress(st.bytesDone, st.release.bytes, 'download');
+      if (st.state === 'ready') break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    // 2. Load it into the page and check the hash here too: what gets installed is what was verified.
+    const r = await fetch(`/api/apk/${key}`, { signal });
+    if (!r.ok || !r.body) throw new FlashError('setup-failed', `Loading the ${key} APK failed (${r.status}).`, 'written-verified');
+    const release = (await this.apkRelease(key))!;
+    const parts: Uint8Array[] = [];
+    let n = 0;
+    const h = sha256.create();
+    for await (const c of readableChunks(r.body, signal)) {
+      parts.push(c);
+      h.update(c);
+      n += c.length;
+      onProgress(n, release.bytes, 'load');
+    }
+    const got = toHex(h.digest());
+    if (got !== release.sha256 || n !== release.bytes) {
+      throw new FlashError('setup-failed', `${release.name} doesn't match its published sha256.`, 'written-verified', { expected: release.sha256, got });
+    }
+    const data = new Uint8Array(n);
+    let o = 0;
+    for (const p of parts) { data.set(p, o); o += p.length; }
+    return { release, data };
   }
 
   async saveReport(tag: string, report: unknown): Promise<string> {

@@ -3,12 +3,12 @@
 Flash or update a Lenovo ThinkSmart View (CD-18781Y) to LineageOS 24 from Chromium, then set up
 Kiosk Satellite. Plan: [PLAN.md](PLAN.md) · approved mockups: [design/mockups](design/mockups).
 
-**Status: P4, update works end to end on a real device.** From LineageOS 24 (USB debugging on) the tool
+**Status: P5, update + setup work end to end on a real device.** From LineageOS 24 (USB debugging on) the tool
 goes ADB → lk2nd → EDL on its own, identifies the unit (Sahara), loads the Lenovo programmer, checks the
 partition table, makes a verified backup, checks the image hashes, writes (boot last), reads everything back
 (VERIFY OK), reboots and waits for Android, all with its own WebUSB code. From 15.1/stock: EDL by buttons.
-Not yet: installing Kiosk Satellite over WebUSB (P5). The whole wizard also runs on the **simulated device**
-at `?sim=1`.
+Then it installs and sets up Kiosk Satellite (+ Shizuku) and checks every item. The whole wizard also runs
+on the **simulated device** at `?sim=1`.
 
 ## Run
 
@@ -37,6 +37,7 @@ Hardware tools (node-usb, same code as the page; only `--flash` writes):
 pnpm exec tsx tools/edl-probe.ts --parts boot,persist --compare <backup dir with SHA256SUMS.rl> [--reset] [--trace]
 pnpm exec tsx tools/real-flow.ts --backup --compare <backup dir> --restart   # the app's detect + backup flow, needs pnpm dev
 pnpm exec tsx tools/real-flow.ts --flash build37 --boot                      # from Android/fastboot/EDL: detect, check, write, VERIFY, boot check
+pnpm exec tsx tools/real-flow.ts --setup '{"preset":"kiosk","owner":true,"lock":true,"anim":"0"}'   # setup only, over ADB
 pnpm exec tsx tools/verify-set.ts build37    # hash a set the way the page does (incl. sparse expansion), needs pnpm dev
 ```
 

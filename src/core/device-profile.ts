@@ -79,3 +79,15 @@ export const KIOSK_SATELLITE = {
 } as const;
 
 export const SHIZUKU = { pkg: 'moe.shizuku.privileged.api', repo: 'RikkaApps/Shizuku' } as const;
+
+/**
+ * Pinned Shizuku build. v13.6.0 publishes no digest on GitHub, so the hash is pinned here: the GitHub
+ * download and the copy installed on test unit 1 (2026-11-29) are byte-identical.
+ */
+export const SHIZUKU_APK = {
+  version: 'v13.6.0',
+  name: 'shizuku-v13.6.0.r1086.2650830c-release.apk',
+  bytes: 2571773,
+  sha256: '6e273ab0e991c4e79bc8b1bbb9b9dd739ccac1a8712a541a214078886b7b790f',
+  url: 'https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk',
+} as const;

@@ -19,7 +19,11 @@
   - Found on hardware: fwupd briefly opens freshly enumerated USB devices (`LIBUSB_ERROR_BUSY` on claim), so claims retry for a few seconds; the Shizuku server needs a moment after its starter returns; `dumpsys device_policy` prints "Device Owner:" even with none (setup would have skipped `dpm set-device-owner`), now checked by KS's admin component; node-usb reports a vanished device as a plain Error, so the Node/Electron adapter turns it into Chrome's `NetworkError`.
   - Browser specifics not yet tried on hardware: the page uses its own ADB key (IndexedDB), so the unit asks "Allow USB debugging?" once per browser (card shown); the chooser is needed once for ADB and lk2nd (they have serials) and after every EDL entry.
   - The companion server now answers only to its own Host/Origin (DNS rebinding), as it serves backups, images and the loader.
-- **Next: P5** (APK install over WebUSB, setup profiles + verification, Shizuku).
+- **P5 done (on unit 1, not yet on a fresh unit):** APKs via the companion server (`server/apk.ts`: newest KS arm64-v8a, sha256 = GitHub digest; Shizuku v13.6.0 pinned, as GitHub publishes no digest: the download = the copy on unit 1), cached in `~/ThinkSmartView/{ks,shizuku}/<ver>` like the skill, re-checked in the page, installed with Tango's PackageManager (skipped when that version is already there). Verification now reads back every item: the 14 runtime permissions one by one, each app-op, battery whitelist, accessibility, notification listener, device owner, lock screen, all three animation scales.
+  - On unit 1: KS 2026.11.37 (118 MB) and Shizuku installed over WebUSB, setup "kiosk + device owner + no lock + animations off" → **everything checks out**.
+  - Found: KS doesn't request SCHEDULE_EXACT_ALARM (it uses USE_EXACT_ALARM, granted), so that app-op can't be set and is reported as "not requested"; MANAGE_EXTERNAL_STORAGE always shows `granted=false` in dumpsys even with its app-op allowed (the skill's "grep granted=false prints nothing" doesn't hold on LOS 24); `grep -m1` on dumpsys adds "Broken pipe" to the output; Android stores animation scale 0 as "0.0".
+  - Still open for the P5 acceptance: a clean unit ending in kiosk mode (needs someone at the unit to allow USB debugging after the wipe).
+- **Next: P6** (companion-server polish, report + SESSION-LOG line, docs, usability run).
 
 Our own browser tool (Chromium, WebUSB) that:
 1. flashes or updates a Lenovo ThinkSmart View (CD-18781Y) to the **latest LineageOS 24 build from druby-luke** (clean install or keep data), and

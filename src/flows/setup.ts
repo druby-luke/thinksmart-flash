@@ -1,6 +1,7 @@
 import { KIOSK_SATELLITE as KS, SHIZUKU } from '../core/device-profile.ts';
 import { FlashError } from '../core/errors.ts';
 import type { AdbSession } from '../device/gateway.ts';
+import type { ApkKey } from '../host/host.ts';
 import { log, TaskTracker, type FlowContext } from './context.ts';
 
 export type AnimationScale = '0' | '0.5' | '1';
@@ -30,8 +31,6 @@ export interface SetupItemResult {
   detail: string;
 }
 
-/** Pinned Shizuku build (v13.6.0 publishes no digest, so we pin the hash after the first download). */
-export const SHIZUKU_APK = { name: 'shizuku-v13.6.0.r1086.2650830c-release.apk', bytes: 2571773, sha256: 'pinned-after-first-download' };
 
 /** `pm path` gives …/base.apk; the starter is lib/arm64/libshizuku.so next to it. */
 /**
@@ -78,17 +77,28 @@ export async function applySetup(ctx: FlowContext, adb: AdbSession, o: SetupOpti
   const abi = await adb.getprop('ro.product.cpu.abi');
   if (o.ks && abi !== 'arm64-v8a') throw new FlashError('setup-failed', `This device reports ${abi}; the minimal Kiosk Satellite APK is arm64-v8a.`, 'written-verified');
 
-  if (o.ks) {
-    await item('ks', 'Kiosk Satellite', 'arm64-v8a APK', async () => {
-      const rel = await ctx.host.kioskSatelliteRelease();
-      if (!rel) throw new Error('Could not reach the Kiosk Satellite releases on GitHub.');
-      const t = new TaskTracker(ctx, 'setup', 'ks-download', `Install ${rel.name}`, '');
-      t.start();
-      await adb.install({ name: rel.name, bytes: rel.bytes, sha256: rel.sha256 ?? '' }, (p) => t.progress(p.bytesDone, p.bytesTotal));
-      t.done(rel.sha256 ? 'sha256 matches the GitHub release' : 'installed');
-      return `${rel.version} installed`;
-    });
-  }
+  /** Installs an APK unless that exact version is already there. Returns the item's result text. */
+  const installApk = async (key: ApkKey, pkg: string, id: string, label: string) => {
+    const rel = await ctx.host.apkRelease(key);
+    if (!rel) throw new Error(`Could not reach the ${label} release on GitHub.`);
+    // No grep -m1/head: closing the pipe early makes dumpsys print "Broken pipe" into the output.
+    const have = (await sh(`dumpsys package ${pkg} | sed -n 's/^ *versionName=//p'`)).stdout.trim().split('\n')[0]!.trim();
+    if (have && (have === rel.version || `v${have}`.startsWith(rel.version) || rel.version.replace(/^v/, '') === have.split('.r')[0])) {
+      return `${rel.version} already installed`;
+    }
+    const t = new TaskTracker(ctx, 'setup', id, `${have ? `Update ${have} →` : 'Install'} ${rel.name}`, 'Downloading…');
+    t.start('Downloading from GitHub…');
+    let data: Uint8Array | undefined;
+    if (ctx.host.fetchApk) {
+      data = (await ctx.host.fetchApk(key, (d, n, phase) => t.progress(d, n, phase === 'download' ? 'Downloading from GitHub…' : 'Checking sha256…'), ctx.signal)).data;
+    }
+    t.start('Installing…');
+    await adb.install({ name: rel.name, bytes: rel.bytes, sha256: rel.sha256 ?? '', data }, (p) => t.progress(p.bytesDone, p.bytesTotal, 'Installing…'));
+    t.done('sha256 matches the release · installed');
+    return `${rel.version} ${have ? `installed (was ${have})` : 'installed'}`;
+  };
+
+  if (o.ks) await item('ks', 'Kiosk Satellite', 'arm64-v8a APK', () => installApk('kiosk-satellite', P, 'ks-download', 'Kiosk Satellite'));
   if (o.perms) {
     await item('perms', 'Runtime permissions', `${KS.runtimePermissions.length} permissions`, async () => {
       let granted = 0;
@@ -102,13 +112,24 @@ export async function applySetup(ctx: FlowContext, adb: AdbSession, o: SetupOpti
       return `${granted} granted${skipped.length ? ` · ${skipped.length} skipped (not requested by app: ${skipped.join(', ')})` : ''}`;
     });
   }
+  /** App-ops that belong to a permission only stick when the app requests that permission. */
+  const OP_PERMISSION: Record<string, string> = {
+    SYSTEM_ALERT_WINDOW: 'SYSTEM_ALERT_WINDOW', WRITE_SETTINGS: 'WRITE_SETTINGS', GET_USAGE_STATS: 'PACKAGE_USAGE_STATS',
+    REQUEST_INSTALL_PACKAGES: 'REQUEST_INSTALL_PACKAGES', MANAGE_EXTERNAL_STORAGE: 'MANAGE_EXTERNAL_STORAGE', SCHEDULE_EXACT_ALARM: 'SCHEDULE_EXACT_ALARM',
+  };
+  const notRequestedOps: string[] = [];
   if (o.appops) {
     await item('appops', 'Special access', `${KS.appOps.length} app-ops`, async () => {
+      const requested = (await sh(`dumpsys package ${P} | grep 'android.permission.'`)).stdout;
+      let allowed = 0;
       for (const op of KS.appOps) {
         const r = await sh(`cmd appops set ${P} ${op} allow`);
         if (r.exitCode !== 0) throw new Error(`appops ${op}: ${r.stdout}`);
+        if (/:\s*allow\b/.test((await sh(`cmd appops get ${P} ${op}`)).stdout)) allowed++;
+        else if (OP_PERMISSION[op] && !requested.includes(`android.permission.${OP_PERMISSION[op]}`)) notRequestedOps.push(op);
+        else throw new Error(`${op} did not stay allowed`);
       }
-      return `${KS.appOps.length} allowed`;
+      return `${allowed} allowed${notRequestedOps.length ? ` · ${notRequestedOps.join(', ')} not requested by the app (no effect)` : ''}`;
     });
   }
   if (o.battery) await item('battery', 'Battery whitelist', 'deviceidle', async () => { await sh(`dumpsys deviceidle whitelist +${P}`); return 'whitelisted'; });
@@ -122,11 +143,16 @@ export async function applySetup(ctx: FlowContext, adb: AdbSession, o: SetupOpti
   if (o.notif) await item('notif', 'Notification listener', KS.notificationListener, async () => { await sh(`cmd notification allow_listener ${P}/${KS.notificationListener}`); return 'allowed'; });
   if (o.shizuku) {
     await item('shizuku', 'Shizuku for Kiosk Satellite', 'install + start', async () => {
-      if ((await sh(`pm path ${SHIZUKU.pkg}`)).exitCode !== 0) await adb.install(SHIZUKU_APK);
+      const inst = await installApk('shizuku', SHIZUKU.pkg, 'shizuku-download', 'Shizuku');
       const path = await sh(`pm path ${SHIZUKU.pkg}`);
       const r = await sh(shizukuStartCommand(path.stdout));
-      if (r.exitCode !== 0 || (await sh('pidof shizuku_server')).exitCode !== 0) throw new Error(`Shizuku did not start: ${r.stdout}`);
-      return 'running · tap Allow when Kiosk Satellite asks · stops after a reboot';
+      let pid = await sh('pidof shizuku_server');
+      for (let i = 0; i < 10 && pid.exitCode !== 0; i++) {
+        await ctx.clock.sleep(500, ctx.signal);
+        pid = await sh('pidof shizuku_server');
+      }
+      if (r.exitCode !== 0 || pid.exitCode !== 0) throw new Error(`Shizuku did not start: ${r.stdout}`);
+      return `${inst} · running · tap Allow when Kiosk Satellite asks · stops after a reboot`;
     });
   }
   if (o.owner) {
@@ -148,10 +174,33 @@ export async function applySetup(ctx: FlowContext, adb: AdbSession, o: SetupOpti
 
   await item('verify', 'Verification', 'reading everything back', async () => {
     const problems: string[] = [];
-    if (o.perms && (await sh(`dumpsys package ${P} | grep granted=false`)).stdout.trim()) problems.push('permissions still missing');
+    if (o.perms) {
+      // Only the runtime permissions we grant. App-op permissions such as MANAGE_EXTERNAL_STORAGE stay
+      // "granted=false" in dumpsys even when their app-op is allowed; they are checked below.
+      const denied = (await sh(`dumpsys package ${P} | grep 'granted=false'`)).stdout;
+      const missing = KS.runtimePermissions.filter((p) => denied.includes(`android.permission.${p}: granted=false`));
+      if (missing.length) problems.push(`permissions missing: ${missing.join(', ')}`);
+    }
+    if (o.appops) {
+      const off: string[] = [];
+      for (const op of KS.appOps) {
+        if (notRequestedOps.includes(op)) continue;
+        if (!/:\s*allow\b/.test((await sh(`cmd appops get ${P} ${op}`)).stdout)) off.push(op);
+      }
+      if (off.length) problems.push(`special access off: ${off.join(', ')}`);
+    }
     if (o.a11y && !(await sh('settings get secure enabled_accessibility_services')).stdout.includes(KS.accessibilityService)) problems.push('accessibility off');
     if (o.shizuku && (await sh('pidof shizuku_server')).exitCode !== 0) problems.push('Shizuku not running');
-    if (o.anim !== null && (await sh('settings get global window_animation_scale')).stdout.trim() !== o.anim) problems.push('animation scale differs');
+    if (o.notif && !(await sh('dumpsys notification')).stdout.includes(`${P}/${P}${KS.notificationListener}`)) problems.push('notification listener not allowed');
+    if (o.lock && (await sh('locksettings get-disabled')).stdout.trim() !== 'true') problems.push('lock screen still on');
+    if (o.owner && (await sh(KS_IS_DEVICE_OWNER)).exitCode !== 0) problems.push('not device owner');
+    if (o.battery && !(await sh('dumpsys deviceidle whitelist')).stdout.includes(P)) problems.push('not on the battery whitelist');
+    if (o.anim !== null) {
+      // Android stores "0.0" for 0; compare as numbers.
+      for (const k of ANIM_KEYS) {
+        if (Number((await sh(`settings get global ${k}`)).stdout.trim()) !== Number(o.anim)) problems.push(`${k} is not ${o.anim}`);
+      }
+    }
     if (problems.length) throw new Error(problems.join(', '));
     return 'everything checks out';
   });

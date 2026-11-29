@@ -6,6 +6,9 @@
 //                                    [--flash <tag> [--clean] [--boot]] [--restart]
 // Starts from whatever mode the unit is in (Android with USB debugging, lk2nd fastboot, or EDL).
 // --boot: after VERIFY OK, reboot and run the app's boot check (wait for Android over ADB, update checks).
+// --setup '<json SetupOptions>': only the setup step over ADB (the unit runs LineageOS 24), e.g.
+//   --setup '{"preset":"kiosk","owner":true,"lock":true,"anim":"0"}'
+// --reinstall-shizuku: also reinstall the pinned Shizuku APK (tests the install path; same version, harmless).
 // Stop the system adb server first (adb kill-server): it holds the ADB interface.
 // --flash runs the app's flash step (backup gate, image check, write, readback verify) with the named set.
 
@@ -15,6 +18,7 @@ import { parseArgs } from 'node:util';
 import { nodeWebUsb } from './node-usb.ts';
 import { realClock } from '../src/core/clock.ts';
 import { FlashSession } from '../src/flows/session.ts';
+import { PRESETS, type SetupOptions } from '../src/flows/setup.ts';
 import { BrowserHost, StreamingVerifier } from '../src/host/host.ts';
 import { UsbGateway } from '../src/usb/webusb-gateway.ts';
 import { SystemAdbKeyStore } from './adb-key.ts';
@@ -23,6 +27,7 @@ const { values: a } = parseArgs({
   options: {
     backup: { type: 'boolean', default: false }, compare: { type: 'string' }, restart: { type: 'boolean', default: false },
     flash: { type: 'string' }, clean: { type: 'boolean', default: false }, boot: { type: 'boolean', default: false },
+    setup: { type: 'string' }, 'reinstall-shizuku': { type: 'boolean', default: false },
   },
 });
 
@@ -50,7 +55,7 @@ session.subscribe(() => {
   const s = session.getSnapshot();
   for (const l of s.logs.slice(shownLogs)) if (!/Finished sector/.test(l)) console.log(`${ts()} │ ${l}`);
   shownLogs = s.logs.length;
-  for (const t of [...s.tasks.detect, ...s.tasks.backup, ...s.tasks.flash, ...s.tasks.verify, ...s.tasks.boot]) {
+  for (const t of [...s.tasks.detect, ...s.tasks.backup, ...s.tasks.flash, ...s.tasks.verify, ...s.tasks.boot, ...s.tasks.setup]) {
     const line = `${t.status} ${t.detail ?? ''}`;
     if (t.status !== 'active' && seen.get(t.id) !== line) {
       seen.set(t.id, line);
@@ -67,6 +72,29 @@ const fail = (where: string) => {
 };
 
 await session.loadSets();
+if (a.setup || a['reinstall-shizuku']) {
+  await session.startSetupOnly();
+  fail('connect');
+  const st = session.getSnapshot();
+  console.log(`${ts()} adb: ${st.androidAfter?.serial} ${st.androidAfter?.lineageVersion}`);
+  if (a['reinstall-shizuku']) {
+    const adb = (session as unknown as { adb: import('../src/device/gateway.ts').AdbSession }).adb;
+    const t = performance.now();
+    const { release, data } = await host.fetchApk('shizuku', () => {});
+    await adb.install({ name: release.name, bytes: release.bytes, sha256: release.sha256!, data });
+    const v = await adb.shell(`dumpsys package ${'moe.shizuku.privileged.api'} | grep -m1 versionName`);
+    console.log(`${ts()} reinstalled ${release.name} (${data.length} B, sha256 ok) in ${((performance.now() - t) / 1000).toFixed(1)} s → ${v.stdout.trim()}`);
+  }
+  if (a.setup) {
+    const j = JSON.parse(a.setup) as { preset?: 'kiosk' | 'minimal' } & Partial<SetupOptions>;
+    const opts: SetupOptions = { ...PRESETS[j.preset ?? 'kiosk'], owner: false, lock: false, anim: null, ...j };
+    session.toSetup();
+    await session.applySetup(opts);
+    fail('setup');
+    for (const r of session.getSnapshot().setupResults ?? []) console.log(`         ${r.status === 'done' ? '✓' : r.status === 'skipped' ? '·' : '✗'} ${r.id.padEnd(8)} ${r.detail}`);
+  }
+  process.exit(session.getSnapshot().setupResults?.some((r) => r.status === 'failed') ? 1 : 0);
+}
 if (a.flash) {
   const tag = session.getSnapshot().sets.find((x) => x.tag === a.flash || x.tag === `flash-images-${a.flash}`)?.tag;
   if (!tag) throw new Error(`no image set ${a.flash}`);
