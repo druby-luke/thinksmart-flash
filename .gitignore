@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.sim/
+flashtool.config.local.json
+# The Firehose programmer is Qualcomm/Lenovo code: never commit it (PLAN.md §10)
+*.mbn
+*.elf
+programmer*.bin
+.sim-dev.log

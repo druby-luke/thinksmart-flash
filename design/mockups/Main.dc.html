@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ThinkSmart Flash – wizard</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0B63C1}a:hover{color:#084A91}
+.t-light{--bg:#F4F6F8;--surface:#FFFFFF;--surface2:#F0F2F5;--text:#14171C;--muted:#566070;--border:#DDE1E7;--accent:#0B63C1;--accentText:#FFFFFF;--accentSoft:#E6F0FB;--ok:#11734F;--okSoft:#E3F4EC;--warn:#7A4E00;--warnSoft:#FFF3D6;--warnLine:#E2B243;--bad:#B42318;--badSoft:#FDECEA;--track:#E3E7EC;--log:#10141A;--logText:#C9D1DA}
+.t-dark{--bg:#0E1115;--surface:#161A20;--surface2:#1C2129;--text:#E7EBF0;--muted:#9AA4B2;--border:#2A313B;--accent:#5BA8F5;--accentText:#08121D;--accentSoft:#14263A;--ok:#45C98F;--okSoft:#0F2A20;--warn:#F2B441;--warnSoft:#2A2312;--warnLine:#8A6A1F;--bad:#FF7B6E;--badSoft:#331614;--track:#262C35;--log:#0A0D10;--logText:#B8C2CD}
+.t-dark a{color:#5BA8F5}
+.btn{font:inherit;font-size:14px;font-weight:600;border-radius:10px;padding:0 18px;min-height:44px;cursor:pointer;border:1px solid transparent;display:inline-flex;align-items:center;gap:8px;text-decoration:none}
+.btn-primary{background:var(--accent);color:var(--accentText)}
+.btn-primary:hover{filter:brightness(1.08)}
+.btn-primary:disabled{opacity:.45;cursor:not-allowed;filter:none}
+.btn-ghost{background:transparent;color:var(--text);border-color:var(--border)}
+.btn-ghost:hover{background:var(--surface2)}
+.btn-danger{background:var(--bad);color:#FFFFFF}
+.btn-danger:disabled{opacity:.45;cursor:not-allowed}
+.btn:focus-visible,.step:focus-visible,.seg:focus-visible,.card-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.step{font:inherit;color:inherit;background:transparent;border:0;text-align:left;cursor:pointer;width:100%;border-radius:10px;padding:8px}
+.step:hover{background:var(--surface2)}
+.seg{font:inherit;font-size:13px;font-weight:600;border:0;background:transparent;color:var(--muted);padding:0 14px;min-height:36px;border-radius:8px;cursor:pointer}
+.seg-on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.card-btn{font:inherit;color:inherit;text-align:left;cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px}
+.card-btn:hover{border-color:var(--accent)}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-ligatures:none}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--track);border-top-color:var(--accent);animation:sp 0.9s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-top-color:var(--accent)}}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0;flex:none}
+</style>
+</helmet>
+<div class="t-{{theme}}" style="min-height: 900px; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; font-variant-numeric: tabular-nums">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 28px; background: var(--surface); border-bottom: 1px solid var(--border)">
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="3" width="24" height="16" rx="4" fill="none" stroke="var(--accent)" stroke-width="2"></rect><path d="M7 25h14M10 19l-1 6M18 19l1 6" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path><path d="M11 11l2.5 2.5L18 9" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="display: flex; flex-direction: column; line-height: 1.2">
+<span style="font-weight: 700; font-size: 15px">ThinkSmart Flash</span>
+<span style="font-size: 12px; color: var(--muted)">LineageOS 24 for the ThinkSmart View</span>
+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--border); font-size: 13px">
+<span style="width: 8px; height: 8px; border-radius: 50%; background: {{pill.dot}}" aria-hidden="true"></span>
+<span>{{pill.label}}</span>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; color: var(--muted)">
+<span>Target</span><span style="color: var(--text); font-weight: 600">b33</span><span class="mono" style="font-size: 12px">8dde5d4</span>
+</div>
+<div style="flex: 1 1 0px"></div>
+<sc-if value="{{busy}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; background: var(--badSoft); color: var(--bad); font-weight: 600; font-size: 13px">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 12h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path><path d="M8 6v3.5M8 11.6v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+Writing to the device – do not unplug
+</div>
+</sc-if>
+<button class="btn btn-ghost" type="button" aria-label="Settings" style="padding: 0 12px">
+<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+</button>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1 1 auto; align-items: flex-start">
+
+<nav aria-label="Steps" style="flex: 1 1 220px; max-width: 280px; padding: 24px 16px 24px 20px; box-sizing: border-box">
+<button class="step" type="button" onClick="{{ toHome }}" style="display: flex; align-items: center; gap: 12px; margin-bottom: 10px">
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 13l8-7 8 7v9H6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path></svg>
+<span style="font-weight: 600">Start</span>
+</button>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{steps}}" as="st" hint-placeholder-count="7">
+<li>
+<button class="step" type="button" onClick="{{ st.jump }}" aria-current="{{st.current}}" style="display: flex; align-items: flex-start; gap: 12px">
+<span style="width: 28px; height: 28px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; box-sizing: border-box; {{st.dotStyle}}">
+<sc-if value="{{st.done}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7.2l2.6 2.6L11 4.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<sc-if value="{{st.notDone}}" hint-placeholder-val="{{ true }}">{{st.n}}</sc-if>
+</span>
+<span style="display: flex; flex-direction: column">
+<span style="font-weight: 600; {{st.titleStyle}}">{{st.title}}</span>
+<span style="font-size: 12px; color: var(--muted)">{{st.sub}}</span>
+</span>
+</button>
+</li>
+</sc-for>
+</ol>
+<p style="margin: 18px 8px 0; font-size: 12px; color: var(--muted)">Mockup: every step is clickable, so you can jump around.</p>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 28px 32px 32px; box-sizing: border-box; max-width: 980px">
+
+<sc-if value="{{is.home}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700; letter-spacing: -0.01em">Unit 1 is connected</h1>
+<p style="margin: 0; color: var(--muted)">ThinkSmart View CD-18781Y · serial …4f21 · test unit · last backup 15 Nov 2026</p>
+</div>
+<section aria-labelledby="upd" style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<h2 id="upd" style="margin: 0; font-size: 18px">Update available</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--accentSoft); color: var(--accent)">1 new commit</span>
+<div style="flex: 1 1 0px"></div>
+<div role="group" aria-label="Source" style="display: flex; gap: 2px; padding: 3px; background: var(--surface2); border-radius: 10px">
+<button class="seg seg-on" type="button">GitHub tsv-dev</button>
+<button class="seg" type="button">Local flash/</button>
+<button class="seg" type="button">Releases</button>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch">
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--surface2)">
+<div style="font-size: 12px; color: var(--muted)">Installed</div>
+<div style="font-size: 20px; font-weight: 700">b32</div>
+<div class="mono" style="font-size: 12px; color: var(--muted)">3f27bc3</div>
+</div>
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--accentSoft)">
+<div style="font-size: 12px; color: var(--muted)">Available</div>
+<div style="font-size: 20px; font-weight: 700; color: var(--accent)">b33</div>
+<div class="mono" style="font-size: 12px; color: var(--muted)">8dde5d4</div>
+</div>
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--surface2)">
+<div style="font-size: 12px; color: var(--muted)">Image set</div>
+<div style="font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 6px; color: var(--ok)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M4.8 8.2l2.1 2.1 4.3-4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>Ready, test passed</div>
+<div class="mono" style="font-size: 12px; color: var(--muted)">flash-images-build33</div>
+</div>
+</div>
+<ul style="list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border)">
+<li style="display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); align-items: baseline">
+<span class="mono" style="font-size: 12px; color: var(--accent)">8dde5d4</span>
+<span style="flex: 1 1 auto">b33: kernel 0059 drm/msm/dpu QSEED2 scaler (msm8953 VIG pipe)</span>
+<span style="font-size: 12px; color: var(--muted)">29 Nov</span>
+</li>
+</ul>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<button class="btn btn-primary" type="button" onClick="{{ startUpdate }}">Update Unit 1 to b33</button>
+<a class="btn btn-ghost" href="https://github.com/druby-luke/tsv-lineage/tree/tsv-dev">View on GitHub</a>
+<span style="font-size: 13px; color: var(--muted)">Keeps all data · about 5 minutes incl. readback and boot</span>
+</div>
+</section>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+<button class="card-btn" type="button" onClick="{{ startClean }}" style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-weight: 700; font-size: 15px">Clean install</span>
+<span style="color: var(--muted)">Fresh LineageOS 24 from 15.1, stock or any build. <strong style="color: var(--bad)">Erases all data on the device.</strong></span>
+</button>
+<button class="card-btn" type="button" onClick="{{ setupOnly }}" style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-weight: 700; font-size: 15px">Set up Kiosk Satellite only</span>
+<span style="color: var(--muted)">No flashing. Install or repair Kiosk Satellite, Shizuku, permissions and animations.</span>
+</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{is.detect}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">Switching to EDL mode</h1>
+<p style="margin: 0; color: var(--muted)">EDL is the boot-ROM mode the tool writes in. From LineageOS 24 the tool gets there on its own; no buttons needed.</p>
+</div>
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 8px 24px">
+<ol style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{chain}}" as="c" hint-placeholder-count="8">
+<li style="display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border)">
+<span style="width: 22px; display: flex; justify-content: center; flex: none">
+<sc-if value="{{c.done}}" hint-placeholder-val="{{ true }}"><svg width="20" height="20" viewBox="0 0 20 20" role="img" aria-label="Done"><circle cx="10" cy="10" r="9" fill="var(--ok)"></circle><path d="M6 10.3l2.6 2.6L14 7.4" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<sc-if value="{{c.active}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="In progress"></span></sc-if>
+<sc-if value="{{c.pending}}" hint-placeholder-val="{{ false }}"><span style="width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--track)" aria-hidden="true"></span></sc-if>
+</span>
+<span style="flex: 1 1 auto; display: flex; flex-direction: column">
+<span style="font-weight: 600; {{c.titleStyle}}">{{c.title}}</span>
+<span class="mono" style="font-size: 12px; color: var(--muted)">{{c.detail}}</span>
+</span>
+</li>
+</sc-for>
+</ol>
+</section>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<button class="btn btn-primary" type="button" onClick="{{ toBackup }}" disabled="{{notFinished}}">Continue to backup</button>
+<button class="btn btn-ghost" type="button" onClick="{{ toggleManual }}">{{manualLabel}}</button>
+<span aria-live="polite" style="font-size: 13px; color: var(--muted)">{{detectStatus}}</span>
+</div>
+<sc-if value="{{manual}}" hint-placeholder-val="{{ false }}">
+<section aria-labelledby="man" style="background: var(--warnSoft); border: 1px solid var(--warnLine); border-radius: 16px; padding: 22px 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: center">
+<svg width="300" height="190" viewBox="0 0 320 200" role="img" aria-label="ThinkSmart View: hold both volume buttons on the top edge while plugging in the power cable" style="flex: none; color: var(--warn)">
+<rect x="78" y="34" width="176" height="104" rx="10" fill="var(--surface)" stroke="currentColor" stroke-width="2"></rect>
+<rect x="90" y="46" width="152" height="80" rx="4" fill="var(--surface2)" stroke="currentColor" stroke-opacity=".35" stroke-width="1.5"></rect>
+<path d="M66 138h200l14 34a8 8 0 0 1-7 11H59a8 8 0 0 1-7-11z" fill="var(--surface)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+<g fill="currentColor" opacity=".45"><circle cx="110" cy="162" r="2"></circle><circle cx="122" cy="162" r="2"></circle><circle cx="134" cy="162" r="2"></circle><circle cx="146" cy="162" r="2"></circle><circle cx="158" cy="162" r="2"></circle><circle cx="170" cy="162" r="2"></circle><circle cx="182" cy="162" r="2"></circle><circle cx="194" cy="162" r="2"></circle><circle cx="206" cy="162" r="2"></circle><circle cx="218" cy="162" r="2"></circle></g>
+<rect x="196" y="27" width="20" height="7" rx="3" fill="currentColor"></rect>
+<rect x="222" y="27" width="20" height="7" rx="3" fill="currentColor"></rect>
+<path d="M206 6v14M201 15l5 5 5-5M232 6v14M227 15l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+<text x="168" y="14" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="currentColor">hold</text>
+<path d="M52 176c-18 0-26 8-34 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path>
+<rect x="44" y="170" width="12" height="12" rx="2" fill="currentColor"></rect>
+<text x="6" y="160" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="currentColor">power in</text>
+</svg>
+<div style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 10px">
+<h2 id="man" style="margin: 0; font-size: 17px; color: var(--warn)">Put the device in EDL by hand</h2>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px">
+<li>Unplug the power cable.</li>
+<li>Hold <strong>Vol+</strong> and <strong>Vol−</strong> on the top edge.</li>
+<li>Plug the power back in while you keep holding.</li>
+<li>Release after about 5 seconds. The screen stays black; that is correct.</li>
+</ol>
+<div aria-live="polite" style="display: flex; align-items: center; gap: 10px; font-weight: 600"><span class="spin" aria-hidden="true"></span>Looking for the EDL device (05c6:9008)…</div>
+<p style="margin: 0; font-size: 13px; color: var(--muted)">Nothing after 20 s? Use a black USB 2.0 port or another cable, unplug other phones, and close other adb programs.</p>
+</div>
+</section>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{is.backup}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">Back up this unit</h1>
+<p style="margin: 0; color: var(--muted)">Partitions such as persist hold this unit's own calibration and Wi-Fi/Bluetooth addresses. They exist nowhere else, so flashing stays locked until a verified backup of <em>this</em> serial exists.</p>
+</div>
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" style="flex: none; color: var(--ok)"><path d="M18 3l12 5v9c0 8-5.4 13.6-12 16-6.6-2.4-12-8-12-16V8z" fill="var(--okSoft)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path><path d="M12.5 18l4 4 7-8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="flex: 1 1 300px">
+<div style="font-weight: 700">Verified backup found for serial …4f21</div>
+<div class="mono" style="font-size: 12px; color: var(--muted)">backups/2026-11-15-unit1-edl-los151 · complete · full eMMC + 54 partitions · hashes OK</div>
+</div>
+<button class="btn btn-primary" type="button" onClick="{{ useBackup }}">Use this backup</button>
+<button class="btn btn-ghost" type="button" onClick="{{ freshBackup }}">Make a fresh backup</button>
+</section>
+<sc-if value="{{fresh}}" hint-placeholder-val="{{ false }}">
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<h2 style="margin: 0; font-size: 17px">Fresh backup</h2>
+<span class="mono" style="font-size: 12px; color: var(--muted)">→ backups/2026-11-29-unit1-edl-b32</span>
+<div style="flex: 1 1 0px"></div>
+<label style="display: flex; align-items: center; gap: 8px; font-size: 13px"><input type="checkbox" checked="{{ true }}">Also a full 7.3 GB eMMC dump</label>
+</div>
+<div style="height: 8px; border-radius: 99px; background: var(--track); overflow: hidden"><div style="height: 100%; width: {{bkW}}; background: var(--accent); border-radius: 99px"></div></div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{bkRows}}" as="b" hint-placeholder-count="12">
+<div style="display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface2)">
+<sc-if value="{{b.done}}" hint-placeholder-val="{{ false }}"><svg width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="Saved and verified"><circle cx="8" cy="8" r="7.5" fill="var(--ok)"></circle><path d="M4.8 8.2l2.1 2.1 4.3-4.4" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<sc-if value="{{b.active}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="Reading"></span></sc-if>
+<sc-if value="{{b.pending}}" hint-placeholder-val="{{ true }}"><span style="width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--track); box-sizing: border-box" aria-hidden="true"></span></sc-if>
+<span class="mono" style="font-size: 12px">{{b.name}}</span>
+<sc-if value="{{b.unit}}" hint-placeholder-val="{{ false }}"><span style="margin-left: auto; font-size: 11px; font-weight: 600; color: var(--warn)">unit-only</span></sc-if>
+</div>
+</sc-for>
+</div>
+<div aria-live="polite" style="font-size: 13px; color: var(--muted)">{{bkStatus}}</div>
+<div><button class="btn btn-primary" type="button" onClick="{{ useBackup }}" disabled="{{notFinished}}">Continue to flash</button></div>
+</section>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{is.flash}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end">
+<div style="flex: 1 1 360px">
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">{{flashTitle}}</h1>
+<p style="margin: 0; color: var(--muted)">{{flashSub}}</p>
+</div>
+<div role="group" aria-label="Install type" style="display: flex; gap: 2px; padding: 3px; background: var(--surface2); border-radius: 10px">
+<button class="{{segUpdate}}" type="button" onClick="{{ modeUpdate }}" disabled="{{started}}">Update · keep data</button>
+<button class="{{segClean}}" type="button" onClick="{{ modeClean }}" disabled="{{started}}">Clean install</button>
+</div>
+</div>
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px">
+<h2 style="margin: 0; font-size: 17px">{{flashCount}}</h2>
+<div style="flex: 1 1 0px"></div>
+<span aria-live="polite" style="font-size: 13px; color: var(--muted)">{{flashEta}}</span>
+</div>
+<div style="height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; margin-bottom: 10px"><div style="height: 100%; width: {{flashW}}; background: var(--accent); border-radius: 99px"></div></div>
+<sc-for list="{{flashRows}}" as="r" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 130px minmax(0, 1fr) 210px; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border)">
+<div style="display: flex; flex-direction: column">
+<span style="font-weight: 600">{{r.name}}</span>
+<span class="mono" style="font-size: 11px; color: var(--muted)">{{r.file}}</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="height: 6px; border-radius: 99px; background: var(--track); overflow: hidden"><div style="height: 100%; width: {{r.w}}; background: {{r.bar}}; border-radius: 99px"></div></div>
+<span class="mono" style="font-size: 11px; color: var(--muted)">{{r.size}} · sector {{r.lba}}</span>
+</div>
+<span style="font-size: 13px; text-align: right; {{r.statusStyle}}">{{r.status}}</span>
+</div>
+</sc-for>
+<div style="display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted)">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg>
+Never written: aboot, persist, modem, GPT, recovery. The tool has no way to write them.
+</div>
+</section>
+<sc-if value="{{showErase}}" hint-placeholder-val="{{ false }}">
+<section style="background: var(--badSoft); border: 1px solid var(--bad); border-radius: 16px; padding: 18px 24px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center">
+<div style="flex: 1 1 340px">
+<div style="font-weight: 700; color: var(--bad)">This erases everything on Unit 1 (…4f21)</div>
+<div style="font-size: 13px">Wi-Fi, accounts, Home Assistant tokens and Kiosk Satellite settings are deleted. Your backup is not affected.</div>
+</div>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600">Type ERASE to confirm
+<input value="{{erase}}" onChange="{{ onErase }}" autocomplete="off" style="font: inherit; font-size: 15px; letter-spacing: .08em; min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); width: 180px">
+</label>
+</section>
+</sc-if>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<sc-if value="{{showFlashBtn}}" hint-placeholder-val="{{ true }}"><button class="{{flashBtnClass}}" type="button" onClick="{{ startFlash }}" disabled="{{flashBlocked}}">{{flashBtn}}</button></sc-if>
+<sc-if value="{{flashDone}}" hint-placeholder-val="{{ false }}"><button class="btn btn-primary" type="button" onClick="{{ toVerify }}">Read back and verify</button></sc-if>
+<sc-if value="{{flashRunning}}" hint-placeholder-val="{{ false }}"><button class="btn btn-ghost" type="button">Stop…</button><span style="font-size: 13px; color: var(--muted)">Stopping now leaves the partition being written incomplete.</span></sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{is.verify}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">Verifying what was written</h1>
+<p style="margin: 0; color: var(--muted)">Every written byte is read back from the eMMC and hashed. Rebooting only unlocks when everything matches.</p>
+</div>
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px 24px">
+<sc-for list="{{verRows}}" as="v" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 130px minmax(0, 1fr) 190px; gap: 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border)">
+<span style="font-weight: 600">{{v.name}}</span>
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+<span class="mono" style="font-size: 12px; color: var(--muted)">expected  {{v.hash}}</span>
+<span class="mono" style="font-size: 12px; {{v.readStyle}}">read back {{v.read}}</span>
+</div>
+<span style="font-size: 13px; text-align: right; {{v.statusStyle}}">{{v.status}}</span>
+</div>
+</sc-for>
+</section>
+<sc-if value="{{verifyOk}}" hint-placeholder-val="{{ false }}">
+<section role="status" style="background: var(--okSoft); border: 1px solid var(--ok); border-radius: 16px; padding: 20px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" style="flex: none"><circle cx="20" cy="20" r="18" fill="var(--ok)"></circle><path d="M12 20.5l5.5 5.5L28.5 14" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="flex: 1 1 300px">
+<div style="font-size: 18px; font-weight: 700; color: var(--ok)">VERIFY OK</div>
+<div>{{verifySummary}}</div>
+</div>
+<button class="btn btn-primary" type="button" onClick="{{ reboot }}">Reboot the device</button>
+</section>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{is.boot}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">Starting LineageOS 24</h1>
+<p style="margin: 0; color: var(--muted)">{{bootSub}}</p>
+</div>
+<sc-if value="{{isClean}}" hint-placeholder-val="{{ false }}">
+<section style="background: var(--warnSoft); border: 1px solid var(--warnLine); border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 17px; color: var(--warn)">On the device: turn on USB debugging</h2>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px">
+<li>Finish or skip the setup wizard.</li>
+<li>Settings → About tablet → tap <strong>Build number</strong> 7 times.</li>
+<li>Settings → System → Developer options → <strong>Android debugging</strong> on.</li>
+<li>Tap <strong>Always allow</strong> on the prompt that appears.</li>
+</ol>
+<div style="display: flex; align-items: center; gap: 10px; font-weight: 600"><span class="spin" aria-hidden="true"></span>Waiting for the device to allow this computer…</div>
+</section>
+</sc-if>
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 8px 24px">
+<ol style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{bootRows}}" as="c" hint-placeholder-count="7">
+<li style="display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border)">
+<span style="width: 22px; display: flex; justify-content: center; flex: none">
+<sc-if value="{{c.done}}" hint-placeholder-val="{{ true }}"><svg width="20" height="20" viewBox="0 0 20 20" role="img" aria-label="Done"><circle cx="10" cy="10" r="9" fill="var(--ok)"></circle><path d="M6 10.3l2.6 2.6L14 7.4" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<sc-if value="{{c.active}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="In progress"></span></sc-if>
+<sc-if value="{{c.pending}}" hint-placeholder-val="{{ false }}"><span style="width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--track)" aria-hidden="true"></span></sc-if>
+</span>
+<span style="flex: 1 1 auto; display: flex; flex-direction: column">
+<span style="font-weight: 600; {{c.titleStyle}}">{{c.title}}</span>
+<span class="mono" style="font-size: 12px; color: var(--muted)">{{c.detail}}</span>
+</span>
+</li>
+</sc-for>
+</ol>
+</section>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<button class="btn btn-primary" type="button" onClick="{{ toSetup }}" disabled="{{notFinished}}">{{bootNext}}</button>
+<span aria-live="polite" style="font-size: 13px; color: var(--muted)">{{bootStatus}}</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{is.setup}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<div>
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">Set up Kiosk Satellite</h1>
+<p style="margin: 0; color: var(--muted)">Pick a preset, adjust if you like, then apply. Everything runs over USB debugging and is checked afterwards.</p>
+</div>
+<div role="radiogroup" aria-label="Preset" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{presets}}" as="pr" hint-placeholder-count="3">
+<button class="card-btn" type="button" role="radio" aria-checked="{{pr.on}}" onClick="{{ pr.pick }}" style="display: flex; flex-direction: column; gap: 4px; {{pr.style}}">
+<span style="display: flex; align-items: center; gap: 8px; font-weight: 700"><span style="width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; {{pr.dot}}" aria-hidden="true"></span>{{pr.title}}</span>
+<span style="font-size: 13px; color: var(--muted)">{{pr.desc}}</span>
+</button>
+</sc-for>
+</div>
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 6px 22px">
+<sc-for list="{{optRows}}" as="o" hint-placeholder-count="9">
+<label style="display: flex; align-items: flex-start; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border); cursor: pointer">
+<input type="checkbox" checked="{{o.on}}" onChange="{{ o.toggle }}" style="margin-top: 2px">
+<span style="flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px">
+<span style="font-weight: 600">{{o.title}}</span>
+<span style="font-size: 13px; color: var(--muted)">{{o.desc}}</span>
+<sc-if value="{{o.warn}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: var(--warn); background: var(--warnSoft); border-radius: 8px; padding: 6px 10px; margin-top: 4px">{{o.warnText}}</span></sc-if>
+</span>
+<sc-if value="{{o.applied}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; font-weight: 600; color: var(--ok)">Applied ✓</span></sc-if>
+<sc-if value="{{o.applying}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="Applying"></span></sc-if>
+</label>
+</sc-for>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 14px 0">
+<span style="flex: 1 1 260px; display: flex; flex-direction: column"><span style="font-weight: 600">Animations</span><span style="font-size: 13px; color: var(--muted)">Window, transition and animator scale. The build default is 0.5×.</span></span>
+<div role="group" aria-label="Animation scale" style="display: flex; gap: 2px; padding: 3px; background: var(--surface2); border-radius: 10px">
+<sc-for list="{{anims}}" as="a" hint-placeholder-count="3"><button class="{{a.cls}}" type="button" aria-pressed="{{a.on}}" onClick="{{ a.pick }}">{{a.label}}</button></sc-for>
+</div>
+</div>
+</section>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<sc-if value="{{showApply}}" hint-placeholder-val="{{ true }}"><button class="btn btn-primary" type="button" onClick="{{ apply }}">Apply {{optCount}} items</button></sc-if>
+<sc-if value="{{setupDone}}" hint-placeholder-val="{{ false }}"><button class="btn btn-primary" type="button" onClick="{{ toDone }}">Finish</button></sc-if>
+<span aria-live="polite" style="font-size: 13px; color: var(--muted)">{{setupStatus}}</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{is.done}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<section style="background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 22px">
+<div style="display: flex; align-items: center; gap: 16px">
+<svg width="52" height="52" viewBox="0 0 40 40" aria-hidden="true" style="flex: none"><circle cx="20" cy="20" r="18" fill="var(--ok)"></circle><path d="M12 20.5l5.5 5.5L28.5 14" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div>
+<h1 style="margin: 0; font-size: 26px; font-weight: 700">Unit 1 is on b33</h1>
+<p style="margin: 0; color: var(--muted)">LineageOS 24 · <span class="mono">8dde5d4</span> · Kiosk Satellite running</p>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--surface2)"><div style="font-size: 12px; color: var(--muted)">Written</div><div style="font-weight: 700">{{doneWritten}}</div></div>
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--okSoft)"><div style="font-size: 12px; color: var(--muted)">Readback</div><div style="font-weight: 700; color: var(--ok)">VERIFY OK</div></div>
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--surface2)"><div style="font-size: 12px; color: var(--muted)">Boot</div><div style="font-weight: 700">29 s</div></div>
+<div style="padding: 14px 16px; border-radius: 12px; background: var(--surface2)"><div style="font-size: 12px; color: var(--muted)">Setup</div><div style="font-weight: 700">{{doneSetup}}</div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<button class="btn btn-primary" type="button">Save report</button>
+<button class="btn btn-ghost" type="button" onClick="{{ toHome }}">Update another unit</button>
+<button class="btn btn-ghost" type="button" onClick="{{ toHome }}">Back to start</button>
+</div>
+</section>
+<p style="margin: 0; font-size: 13px; color: var(--muted)">The report is saved next to the image set as flash-summary.json. The serial can be removed before you share it.</p>
+</div>
+</sc-if>
+
+</main>
+</div>
+
+<footer style="border-top: 1px solid var(--border); background: var(--surface)">
+<button class="btn" type="button" onClick="{{ toggleLog }}" aria-expanded="{{logOpen}}" style="width: 100%; justify-content: flex-start; border-radius: 0; color: var(--muted); background: transparent; padding: 0 28px">
+<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="{{logChevron}}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+Technical log
+<span class="mono" style="font-weight: 400; font-size: 12px; margin-left: 8px">{{lastLog}}</span>
+</button>
+<sc-if value="{{logOpen}}" hint-placeholder-val="{{ false }}">
+<div class="mono" style="background: var(--log); color: var(--logText); font-size: 12px; padding: 14px 28px; max-height: 180px; overflow: auto; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{logLines}}" as="l" hint-placeholder-count="5"><div>{{l.t}}</div></sc-for>
+</div>
+</sc-if>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"startScreen":{"editor":"enum","options":["home","detect","backup","flash","verify","boot","setup","done"],"default":"home"},"startP":{"editor":null,"default":0},"startRunning":{"editor":null,"default":false},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  s() {
+    return Object.assign({
+      screen: this.props.startScreen || 'home', mode: 'update', p: this.props.startP || 0,
+      running: !!this.props.startRunning, started: !!this.props.startRunning, logOpen: false, manual: false,
+      fresh: false, preset: 'kiosk', erase: '', anim: '0.5',
+      opts: { ks: true, perms: true, appops: true, battery: true, a11y: true, notif: true, shizuku: true, owner: false, lock: false }
+    }, this.state || {});
+  }
+  componentDidMount() { this.timer = setInterval(() => this.tick(), 100); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  tick() {
+    const S = this.s();
+    if (!S.running) return;
+    const sp = { detect: 1.6, backup: 1.4, flash: 0.55, verify: 1.0, boot: 1.3, setup: 2.2 }[S.screen] || 2;
+    const p = Math.min(100, S.p + sp);
+    this.setState({ p: p, running: p < 100 });
+  }
+  go(screen, extra) {
+    const auto = ['detect', 'verify', 'boot'].indexOf(screen) >= 0;
+    this.setState(Object.assign({ screen: screen, p: 0, running: auto, started: auto, fresh: false }, extra || {}));
+  }
+  prog(items, p) {
+    const total = items.reduce((a, b) => a + b.mb, 0);
+    let acc = 0;
+    return items.map((it) => {
+      const st = acc / total * 100; acc += it.mb; const en = acc / total * 100;
+      const f = p <= st ? 0 : (p >= en ? 1 : (p - st) / (en - st));
+      return Object.assign({}, it, { f: f, w: Math.round(f * 100) + '%', done: f >= 1, active: f > 0 && f < 1, pending: f <= 0 });
+    });
+  }
+  chainOf(items, p) {
+    return items.map((c, i) => {
+      const prev = i === 0 ? -1 : items[i - 1][2];
+      const done = p >= c[2] && (c[2] > 0 || i === 0);
+      const active = !done && p >= prev;
+      return { title: c[0], detail: c[1], done: done, active: active, pending: !done && !active,
+        titleStyle: (!done && !active) ? 'color: var(--muted)' : '' };
+    });
+  }
+  renderVals() {
+    const S = this.s();
+    const order = ['home', 'detect', 'backup', 'flash', 'verify', 'boot', 'setup', 'done'];
+    const idx = order.indexOf(S.screen);
+    const finished = S.p >= 100;
+    const clean = S.mode === 'clean';
+    const is = {}; order.forEach((o) => { is[o] = S.screen === o; });
+
+    const stepDefs = [
+      ['detect', 'Detect', 'Find the device, switch to EDL'],
+      ['backup', 'Backup', 'Unit data saved and verified'],
+      ['flash', 'Flash', clean ? '6 partitions · data erased' : 'system · vendor · boot'],
+      ['verify', 'Verify', 'Read back and compare hashes'],
+      ['boot', 'Boot', 'Wait for Android'],
+      ['setup', 'Setup', 'Kiosk Satellite and options'],
+      ['done', 'Done', 'Summary and report']
+    ];
+    const steps = stepDefs.map((d, i) => {
+      const k = i + 1;
+      const done = idx > k || (idx === k && k === 7);
+      const cur = idx === k && !done;
+      const dotStyle = done ? 'background: var(--ok); color: #FFFFFF' :
+        (cur ? 'border: 2px solid var(--accent); color: var(--accent); background: var(--accentSoft)' : 'border: 1.5px solid var(--border); color: var(--muted)');
+      return { n: k, title: d[1], sub: d[2], done: done, notDone: !done, current: cur ? 'step' : 'false', dotStyle: dotStyle,
+        titleStyle: cur ? 'color: var(--accent)' : (done ? '' : 'color: var(--muted)'),
+        jump: () => this.go(d[0]) };
+    });
+
+    let pill = { label: 'ADB · Unit 1 · LineageOS 24 b32', dot: 'var(--ok)' };
+    if (S.screen === 'detect') pill = S.p < 50 ? { label: 'Switching: ADB → lk2nd fastboot → EDL', dot: 'var(--warn)' } : { label: 'EDL · 05c6:9008 · Unit 1 …4f21', dot: 'var(--ok)' };
+    if (['backup', 'flash', 'verify'].indexOf(S.screen) >= 0) pill = { label: 'EDL · 05c6:9008 · Unit 1 …4f21', dot: 'var(--ok)' };
+    if (S.screen === 'boot') pill = S.p < 25 ? { label: 'Rebooting…', dot: 'var(--warn)' } : { label: 'ADB · Unit 1 · LineageOS 24 b33', dot: 'var(--ok)' };
+    if (S.screen === 'setup' || S.screen === 'done') pill = { label: 'ADB · Unit 1 · LineageOS 24 b33', dot: 'var(--ok)' };
+
+    const chain = this.chainOf([
+      ['Connected over ADB', 'LineageOS 24 · b32 3f27bc3 · arm64-v8a', 0],
+      ['Reboot to bootloader', 'adb reboot bootloader', 14],
+      ['lk2nd fastboot found', '18d1:d00d · exactly one device', 30],
+      ['Switch to EDL', 'fastboot oem reboot-edl', 46],
+      ['EDL device found', '05c6:9008 · QUSB__BULK', 64],
+      ['Device identity', 'HWID 0x000660e160008000 · PK_HASH b9eca30d…0c14 · match', 78],
+      ['Loader', 'Lenovo-signed · matches this device · known-good 82de7384…0887', 90],
+      ['Storage and partition table', 'eMMC 7.3 GB · 512 B sectors · both GPT copies = stock layout', 100]
+    ], S.screen === 'detect' ? S.p : 0);
+
+    const bkNames = ['gpt', 'persist', 'modemst1', 'modemst2', 'fsg', 'fsc', 'devinfo', 'config', 'oem', 'boot', 'vendor', 'system'];
+    const unitOnly = ['persist', 'modemst1', 'modemst2', 'fsg', 'fsc', 'devinfo', 'config', 'oem'];
+    const bkRows = this.prog(bkNames.map((n) => ({ name: n, mb: 1, unit: unitOnly.indexOf(n) >= 0 })), S.fresh ? S.p : 0);
+
+    const parts = clean ? [
+      { name: 'system', file: 'system.img', size: '1.19 GB', lba: '923648', mb: 1194, hash: 'b37f1af6…2a7146' },
+      { name: 'vendor', file: 'vendor.img', size: '384 MiB', lba: '4069376', mb: 403, hash: '2de66cfc…5a03b' },
+      { name: 'userdata', file: 'userdata-wipe.img', size: '4.0 GiB expanded', lba: '6890512', mb: 4290, hash: '6baca202…67fb41' },
+      { name: 'cache', file: 'cache-wipe.img', size: '126 MiB expanded', lba: '4980736', mb: 132, hash: '922f451f…29c16c' },
+      { name: 'metadata (oem)', file: 'metadata-wipe.img', size: '100 MiB expanded', lba: '5307456', mb: 105, hash: '6ab76823…a720b' },
+      { name: 'boot', file: 'boot.img', size: '32 MiB', lba: '790528', mb: 34, hash: '561af4f1…af2783a' }
+    ] : [
+      { name: 'system', file: 'system.img', size: '1.19 GB', lba: '923648', mb: 1194, hash: 'b37f1af6…2a7146' },
+      { name: 'vendor', file: 'vendor.img', size: '384 MiB', lba: '4069376', mb: 403, hash: '2de66cfc…5a03b' },
+      { name: 'boot', file: 'boot.img', size: '32 MiB', lba: '790528', mb: 34, hash: '561af4f1…af2783a' }
+    ];
+    const totalMb = parts.reduce((a, b) => a + b.mb, 0);
+    const fp = S.screen === 'flash' && S.started ? S.p : 0;
+    const flashRows = this.prog(parts, fp).map((r) => {
+      let status = S.started ? 'Waiting' : 'Queued', st = 'color: var(--muted)';
+      if (r.active) { status = 'Writing · 34 MB/s · ' + Math.max(1, Math.ceil(r.mb * (1 - r.f) / 34)) + ' s left'; st = 'color: var(--accent); font-weight: 600'; }
+      if (r.done) { status = 'Written ✓'; st = 'color: var(--ok); font-weight: 600'; }
+      return Object.assign(r, { status: status, statusStyle: st, bar: r.done ? 'var(--ok)' : 'var(--accent)' });
+    });
+    const left = Math.ceil(totalMb * (1 - fp / 100) / 34);
+    const flashDone = S.screen === 'flash' && S.started && finished;
+    const flashRunning = S.screen === 'flash' && S.started && !finished;
+    const flashEta = flashDone ? 'All partitions written' : (S.started ? 'About ' + left + ' s left, then readback' : 'About ' + Math.ceil(totalMb / 34) + ' s to write, the same again to verify');
+
+    const vp = S.screen === 'verify' ? S.p : 0;
+    const verRows = this.prog(parts, vp).map((r) => {
+      let status = 'Waiting', st = 'color: var(--muted)', read = '—', rs = 'color: var(--muted)';
+      if (r.active) { status = 'Reading back · 38 MB/s'; st = 'color: var(--accent); font-weight: 600'; read = 'hashing ' + Math.round(r.f * 100) + '%'; }
+      if (r.done) { status = 'Match ✓'; st = 'color: var(--ok); font-weight: 600'; read = r.hash; rs = 'color: var(--ok)'; }
+      return Object.assign(r, { status: status, statusStyle: st, read: read, readStyle: rs });
+    });
+
+    const bootRows = this.chainOf(clean ? [
+      ['Reset', 'Firehose power reset', 8],
+      ['First boot', 'can take 1–3 minutes', 40],
+      ['Setup wizard on screen', 'LineageOS setup', 55],
+      ['USB debugging allowed', 'waiting for you on the device', 80],
+      ['Build check', 'ro.tsv.device_commit = 8dde5d4', 100]
+    ] : [
+      ['Reset', 'Firehose power reset', 8],
+      ['USB reconnect', 'ADB device appeared', 22],
+      ['Android booted', 'sys.boot_completed = 1 · 29 s', 55],
+      ['Build check', 'ro.tsv.device_commit = 8dde5d4 (b33)', 66],
+      ['Kiosk Satellite', 'still installed · device owner · 0 permissions missing', 80],
+      ['Shizuku', 'restarted after reboot · Kiosk Satellite connected', 92],
+      ['Animations', '0.5× kept', 100]
+    ], S.screen === 'boot' ? S.p : 0);
+
+    const O = S.opts;
+    const optDefs = [
+      ['ks', 'Kiosk Satellite 2026.11.37', 'arm64-v8a APK, 118 MB · sha256 checked against the GitHub release', null],
+      ['perms', 'Runtime permissions', 'Microphone, camera, media, location, nearby devices, notifications, logs (14)', null],
+      ['appops', 'Special access', 'Draw over apps, modify settings, usage access, background running and 4 more', null],
+      ['battery', 'Battery whitelist', 'Android never puts Kiosk Satellite to sleep', null],
+      ['a11y', 'Accessibility service', 'Lets Kiosk Satellite handle the screen and buttons', null],
+      ['notif', 'Notification listener', 'Media control from Home Assistant', null],
+      ['shizuku', 'Shizuku for Kiosk Satellite', 'v13.6.0 · gives Kiosk Satellite extra system access. Started over USB; this tool restarts it after every update', 'Shizuku stops when the device reboots on its own. Open the tool or Kiosk Satellite to start it again.'],
+      ['owner', 'Device owner', 'Kiosk Satellite may restart the device and update itself without a tap', 'Can only be removed with a factory reset. Needs a device without accounts.'],
+      ['lock', 'No lock screen', 'Kiosk Satellite comes straight back after a restart', 'Anyone at the device can use it without a PIN.']
+    ];
+    const enabled = optDefs.filter((d) => O[d[0]]);
+    const sp = S.screen === 'setup' && S.started ? S.p : 0;
+    const applied = this.prog(enabled.map((d) => ({ id: d[0], mb: 1 })), sp);
+    const appliedMap = {}; applied.forEach((a) => { appliedMap[a.id] = a; });
+    const optRows = optDefs.map((d) => {
+      const a = appliedMap[d[0]];
+      return { title: d[1], desc: d[2], warn: !!d[3] && O[d[0]], warnText: d[3] || '', on: !!O[d[0]],
+        applied: !!(a && a.done && S.started), applying: !!(a && a.active),
+        toggle: () => this.setState({ preset: 'custom', opts: Object.assign({}, O, { [d[0]]: !O[d[0]] }) }) };
+    });
+    const presetDefs = [
+      ['kiosk', 'Kiosk (recommended)', 'Kiosk Satellite with everything it needs, including Shizuku. You decide on device owner and lock screen.', { ks: true, perms: true, appops: true, battery: true, a11y: true, notif: true, shizuku: true }],
+      ['minimal', 'Minimal', 'Kiosk Satellite and its runtime permissions. Nothing else changes.', { ks: true, perms: true, appops: false, battery: false, a11y: false, notif: false, shizuku: false, owner: false, lock: false }],
+      ['custom', 'Custom', 'Choose every item yourself.', null]
+    ];
+    const presets = presetDefs.map((p) => {
+      const on = S.preset === p[0];
+      return { title: p[1], desc: p[2], on: on ? 'true' : 'false',
+        style: on ? 'border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset' : '',
+        dot: on ? 'border: 5px solid var(--accent)' : 'border: 2px solid var(--border)',
+        pick: () => this.setState({ preset: p[0], opts: p[3] ? Object.assign({}, O, p[3]) : O }) };
+    });
+    const anims = [['0', 'Off'], ['0.5', '0.5×'], ['1', '1×']].map((a) => ({ label: a[1], on: S.anim === a[0] ? 'true' : 'false',
+      cls: 'seg' + (S.anim === a[0] ? ' seg-on' : ''), pick: () => this.setState({ anim: a[0] }) }));
+    const setupDone = S.screen === 'setup' && S.started && finished;
+
+    const logs = {
+      home: ['14:02:11  github druby-luke/tsv-lineage tsv-dev HEAD 8dde5d4', '14:02:11  device ro.tsv.device_commit 3f27bc3 (b32)', '14:02:12  flash-images-build33 SHA256SUMS OK · build-test PASS on unit 1'],
+      detect: ['14:07:11  adb reboot bootloader', '14:07:15  fastboot 18d1:d00d product lk2nd-msm8953', '14:07:16  fastboot oem reboot-edl', '14:07:21  sahara v2 HWID 0x000660e160008000 PK_HASH b9eca30d…', '14:07:21  loader 82de7384… root cert = PK_HASH, known-good', '14:07:22  firehose configure: eMMC, 512 B, 15269888 blocks'],
+      backup: ['14:07:23  backup found: backups/2026-11-15-unit1-edl-los151 (complete)', '14:07:23  serial matches …4f21'],
+      flash: ['14:07:24  program system  start 923648  sectors 2332176', '14:07:59  program vendor  start 4069376 sectors 786432', '14:08:13  program boot    start 790528  sectors 65536'],
+      verify: ['14:08:15  read system 1194074112 bytes  sha256 b37f1af6…', '14:08:47  read vendor 402653184 bytes   sha256 2de66cfc…', '14:08:57  read boot 33554432 bytes     sha256 561af4f1…', '14:08:58  VERIFY OK'],
+      boot: ['14:09:00  firehose power reset', '14:09:34  adb device', '14:10:03  sys.boot_completed=1'],
+      setup: ['14:13:20  install kiosk-satellite-2026.11.37.arm64-v8a.apk  Success', '14:13:22  pm grant ×14 · appops ×8', '14:13:24  shizuku started (arm64 libshizuku.so)'],
+      done: ['14:13:40  report → flash/flash-images-build33/flash-summary.json']
+    };
+    const lines = logs[S.screen] || [];
+
+    return {
+      theme: this.props.theme === 'dark' ? 'dark' : 'light',
+      is: is, steps: steps, pill: pill, chain: chain, manual: S.manual, isClean: clean,
+      busy: (S.screen === 'flash' && flashRunning) || (S.screen === 'verify' && !finished) || (S.screen === 'backup' && S.fresh && !finished),
+      notFinished: !finished,
+      manualLabel: S.manual ? 'Hide manual steps' : 'Not on LineageOS 24? Enter EDL by hand',
+      detectStatus: finished ? 'Device verified. Ready for backup.' : 'Working… usually under 15 s',
+      fresh: S.fresh, bkRows: bkRows, bkW: Math.round(S.fresh ? S.p : 0) + '%',
+      bkStatus: finished ? 'Saved and verified: 12 items · 7.4 GB including the full dump' : 'Reading and hashing… the backup streams to disk',
+      flashTitle: clean ? 'Clean install of b33' : 'Update to b33',
+      flashSub: clean ? 'Writes system, vendor and fresh userdata, cache and metadata. Boot is written last.' : 'Writes system, vendor and boot. Your data, Wi-Fi and Kiosk Satellite stay. Boot is written last.',
+      segUpdate: 'seg' + (clean ? '' : ' seg-on'), segClean: 'seg' + (clean ? ' seg-on' : ''),
+      modeUpdate: () => this.setState({ mode: 'update', erase: '' }), modeClean: () => this.setState({ mode: 'clean' }),
+      started: S.started && S.screen === 'flash',
+      flashCount: parts.length + ' partitions · ' + (totalMb >= 1024 ? (totalMb / 1024).toFixed(1) + ' GB' : totalMb + ' MB'),
+      flashEta: flashEta, flashW: Math.round(fp) + '%', flashRows: flashRows,
+      showErase: clean && !S.started, erase: S.erase, onErase: (e) => this.setState({ erase: e.target.value }),
+      showFlashBtn: !S.started, flashBtn: clean ? 'Erase and flash' : 'Flash device',
+      flashBtnClass: clean ? 'btn btn-danger' : 'btn btn-primary',
+      flashBlocked: clean && S.erase.trim().toUpperCase() !== 'ERASE',
+      flashDone: flashDone, flashRunning: flashRunning,
+      verRows: verRows, verifyOk: S.screen === 'verify' && finished,
+      verifySummary: parts.length + ' partitions, ' + (totalMb / 1024).toFixed(2) + ' GB read back. Every hash matches the image set.',
+      bootRows: bootRows,
+      bootSub: clean ? 'The first boot takes 1–3 minutes. After that the tool needs USB debugging for the setup.' : 'Usually about 30 seconds. The tool then checks that the update kept everything.',
+      bootNext: clean ? 'Continue to setup' : 'Check setup items',
+      bootStatus: finished ? 'Booted. Everything is where it was.' : 'Waiting for Android… up to 6 minutes is normal',
+      presets: presets, optRows: optRows, anims: anims, optCount: enabled.length + 1,
+      showApply: !(S.started && S.screen === 'setup'), setupDone: setupDone,
+      setupStatus: setupDone ? 'Applied and verified: no missing permissions, accessibility on, listener on, animations ' + (S.anim === '0' ? 'off' : S.anim + '×') : (S.started ? 'Applying…' : 'Nothing is changed until you apply'),
+      doneWritten: clean ? '6 partitions' : 'system · vendor · boot',
+      doneSetup: (enabled.length + 1) + ' items verified',
+      logOpen: S.logOpen, logLines: lines.map((t) => ({ t: t })), lastLog: lines.length ? lines[lines.length - 1] : '',
+      logChevron: S.logOpen ? 'M3 5l4 4 4-4' : 'M5 3l4 4-4 4',
+      toggleLog: () => this.setState({ logOpen: !S.logOpen }),
+      toggleManual: () => this.setState({ manual: !S.manual }),
+      toHome: () => this.go('home'),
+      startUpdate: () => this.go('detect', { mode: 'update' }),
+      startClean: () => this.go('detect', { mode: 'clean' }),
+      setupOnly: () => this.go('setup'),
+      toBackup: () => this.go('backup'),
+      useBackup: () => this.go('flash'),
+      freshBackup: () => this.setState({ fresh: true, running: true, started: true, p: 0 }),
+      startFlash: () => this.setState({ running: true, started: true, p: 0 }),
+      toVerify: () => this.go('verify'),
+      reboot: () => this.go('boot'),
+      toSetup: () => this.go('setup'),
+      apply: () => this.setState({ running: true, started: true, p: 0 }),
+      toDone: () => this.go('done')
+    };
+  }
+}
+</script>
+</body>
+</html>

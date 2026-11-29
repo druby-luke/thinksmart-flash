@@ -1,0 +1,18 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-11-29T14:30:00Z"},
+  "title": "ThinkSmart Flash Tool – mockups",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 900, "title": "Flow – light (clickable)", "expand": "fill", "is_interactive": true},
+    "Dark.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 900, "title": "Flow – dark (clickable)", "expand": "fill", "is_interactive": true},
+    "Errors.dc.html": {"x": 0, "y": 1020, "w": 1280, "h": 2250, "title": "Error and attention states", "expand": "fill"},
+    "FirstRun.dc.html": {"x": 1360, "y": 1020, "w": 1280, "h": 900, "title": "Desktop app – first run", "expand": "fill", "is_interactive": true}
+  },
+  "order": ["Main.dc.html", "Dark.dc.html", "Errors.dc.html", "FirstRun.dc.html"],
+  "notes": {
+    "heading": {"x": 0, "y": -300, "text": "ThinkSmart Flash Tool · D0 mockups", "kind": "title1", "maxW": 2640}
+  },
+  "designSystems": []
+}

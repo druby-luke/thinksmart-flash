@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ThinkSmart Flash – error and attention states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0B63C1}a:hover{color:#084A91}
+.btn{font:inherit;font-size:14px;font-weight:600;border-radius:10px;padding:0 16px;min-height:44px;cursor:pointer;border:1px solid transparent;display:inline-flex;align-items:center;gap:8px}
+.btn-primary{background:#0B63C1;color:#FFFFFF}
+.btn-danger{background:#B42318;color:#FFFFFF}
+.btn-ghost{background:#FFFFFF;color:#14171C;border-color:#DDE1E7}
+.btn:focus-visible,summary:focus-visible{outline:3px solid #0B63C1;outline-offset:2px}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-ligatures:none}
+summary{cursor:pointer;font-size:13px;font-weight:600;color:#566070;min-height:32px;display:flex;align-items:center}
+input{font:inherit}
+</style>
+</helmet>
+<div style="min-height: 1240px; background: #F4F6F8; color: #14171C; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.5; padding: 40px 48px; box-sizing: border-box">
+<div style="max-width: 1184px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px">
+<div style="flex: 1 1 420px">
+<h1 style="margin: 0 0 4px; font-size: 26px; font-weight: 700">When something goes wrong</h1>
+<p style="margin: 0; color: #566070">Every card says what happened, whether the device is safe, and the one action that helps. The raw error stays under Details.</p>
+</div>
+<ul aria-label="Colour meaning" style="list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px">
+<li style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 3px; background: #11734F"></span>Safe / verified</li>
+<li style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 3px; background: #E2B243"></span>Waiting for you</li>
+<li style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 3px; background: #B42318"></span>Stop</li>
+<li style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 3px; background: #8A94A3"></span>Information</li>
+</ul>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start">
+
+<section aria-labelledby="e1" style="background: #FFFFFF; border: 1px solid #E2B243; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #7A4E00"><rect x="7" y="2" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"></rect><path d="M12 9v6M8 15h8v3a4 4 0 0 1-8 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e1" style="margin: 0; font-size: 16px">Another program is using the device</h2><p style="margin: 2px 0 0; color: #566070">The tool sees the ThinkSmart but can't open it.</p></div>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F4EC; color: #11734F; white-space: nowrap">Nothing was written</span>
+</div>
+<p style="margin: 0">Close other flash tools. On Linux, stop adb with <span class="mono" style="background: #F0F2F5; padding: 1px 6px; border-radius: 4px">adb kill-server</span>; the tool also detaches the qcserial driver itself in the desktop app.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-primary" type="button">Try again</button><button class="btn btn-ghost" type="button">Copy the command</button></div>
+<details><summary>Details</summary><div class="mono" style="font-size: 12px; color: #566070">NetworkError: Failed to execute 'claimInterface' on 'USBDevice': Unable to claim interface.</div></details>
+</section>
+
+<section aria-labelledby="e2" style="background: #FFF3D6; border: 1px solid #E2B243; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #7A4E00"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"></circle><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e2" style="margin: 0; font-size: 16px; color: #7A4E00">Still looking for the device after 20 s</h2><p style="margin: 2px 0 0; color: #5C3F00">No EDL device (05c6:9008) has appeared yet.</p></div>
+</div>
+<ul style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px">
+<li>Use a black USB 2.0 port; USB 3 ports often fail in EDL.</li>
+<li>Try another cable: some only charge.</li>
+<li>Only one ThinkSmart on USB; unplug other phones.</li>
+<li>Try the button combination again: unplug power, hold Vol+ and Vol−, plug in.</li>
+</ul>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-ghost" type="button">Show the button steps</button><button class="btn btn-ghost" type="button">Keep waiting</button></div>
+</section>
+
+<section aria-labelledby="e3" style="background: #FFFFFF; border: 1px solid #B42318; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"></circle><path d="M6 18L18 6" stroke="currentColor" stroke-width="1.8"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e3" style="margin: 0; font-size: 16px">This isn't a stock-layout CD-18781Y</h2><p style="margin: 2px 0 0; color: #566070">The partition table differs from the stock layout, so the tool won't write.</p></div>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F4EC; color: #11734F; white-space: nowrap">Nothing was written</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 13px">
+<div style="background: #F0F2F5; border-radius: 10px; padding: 8px 10px"><div style="color: #566070">HWID</div><div style="font-weight: 600; color: #11734F">match ✓</div></div>
+<div style="background: #F0F2F5; border-radius: 10px; padding: 8px 10px"><div style="color: #566070">PK_HASH</div><div style="font-weight: 600; color: #11734F">match ✓</div></div>
+<div style="background: #FDECEA; border-radius: 10px; padding: 8px 10px"><div style="color: #566070">GPT</div><div style="font-weight: 600; color: #B42318">vendor at another sector ✕</div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-ghost" type="button">Save GPT report</button><button class="btn btn-ghost" type="button">Disconnect</button></div>
+<details><summary>Details</summary><div class="mono" style="font-size: 12px; color: #566070">gpt: vendor firstLba 4071424, expected 4069376 · backup GPT matches primary</div></details>
+</section>
+
+<section aria-labelledby="e4" style="background: #FFFFFF; border: 1px solid #B42318; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9.8C7.4 20.4 4 17 4 12V6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path><path d="M9.5 9.5l5 5M14.5 9.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e4" style="margin: 0; font-size: 16px">Loader doesn't fit this device</h2><p style="margin: 2px 0 0; color: #566070">Its signing certificate isn't Lenovo's key for this model. The boot ROM would refuse it.</p></div>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F4EC; color: #11734F; white-space: nowrap">Nothing was uploaded</span>
+</div>
+<p style="margin: 0">Use <span class="mono" style="font-size: 13px">prog_emmc_firehose_8953_ddr.mbn</span> from the Lenovo stock package, or drop the whole stock zip and the tool takes it out.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-primary" type="button">Choose another loader</button></div>
+<details><summary>Details</summary><div class="mono" style="font-size: 12px; color: #566070">root cert sha256 7d1e…09a2 ≠ device PK_HASH b9eca30d…0c14</div></details>
+</section>
+
+<section aria-labelledby="e5" style="background: #FFFFFF; border: 1px solid #E2B243; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #7A4E00"><path d="M12 3l9.5 17h-19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path><path d="M12 10v4M12 17v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e5" style="margin: 0; font-size: 16px">Unknown loader version</h2><p style="margin: 2px 0 0; color: #566070">It's Lenovo-signed for this device, but this exact file hasn't been tested with the tool.</p></div>
+</div>
+<p style="margin: 0">It will very likely work. Tested write behaviour is only guaranteed with the known-good loader (82de7384…0887).</p>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600">Type USE UNTESTED to continue with this loader
+<input autocomplete="off" style="min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid #DDE1E7; max-width: 260px">
+</label>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-ghost" type="button">Choose the known-good loader</button><button class="btn btn-ghost" type="button" disabled="{{ true }}" style="opacity: .5">Continue</button></div>
+</section>
+
+<section aria-labelledby="e6" style="background: #FFFFFF; border: 1px solid #B42318; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><path d="M4 6h16v12H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path><path d="M9 10l6 4M15 10l-6 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e6" style="margin: 0; font-size: 16px">Download corrupted</h2><p style="margin: 2px 0 0; color: #566070">system.img doesn't match its SHA256SUMS line. It was caught before any write.</p></div>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F4EC; color: #11734F; white-space: nowrap">Nothing was written</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-primary" type="button">Download again</button></div>
+<details><summary>Details</summary><div class="mono" style="font-size: 12px; color: #566070">expected b37f1af6…2a7146 · got 0c91e2d4…77b0a1 · 1194074112 bytes</div></details>
+</section>
+
+<section aria-labelledby="e7" role="alert" style="grid-column: 1 / -1; background: #FDECEA; border: 2px solid #B42318; border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px">
+<svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><path d="M12 3l9.5 17h-19z" fill="#B42318" stroke="#B42318" stroke-width="1.8" stroke-linejoin="round"></path><path d="M12 10v4M12 17v.1" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 420px">
+<h2 id="e7" style="margin: 0; font-size: 20px; color: #B42318">Readback mismatch – do not reboot</h2>
+<p style="margin: 2px 0 0">vendor reads back differently from what was written. The device stays in EDL, so you can fix it right now. Rebooting could start a broken system.</p>
+</div>
+<span style="font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 999px; background: #B42318; color: #FFFFFF; white-space: nowrap">Reboot locked</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; font-size: 13px">
+<div style="background: #FFFFFF; border-radius: 10px; padding: 10px 12px"><div style="font-weight: 600">system</div><div style="color: #11734F">match ✓</div></div>
+<div style="background: #FFFFFF; border: 1px solid #B42318; border-radius: 10px; padding: 10px 12px"><div style="font-weight: 600">vendor</div><div style="color: #B42318">mismatch ✕ · expected 2de66cfc… got 4a10be37…</div></div>
+<div style="background: #FFFFFF; border-radius: 10px; padding: 10px 12px"><div style="font-weight: 600">boot</div><div style="color: #11734F">match ✓</div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center"><button class="btn btn-danger" type="button">Rewrite vendor and verify again</button><button class="btn btn-ghost" type="button">Save report</button><span style="font-size: 13px; color: #566070">Still wrong after a rewrite? Try another USB port, then restore from your backup with native EDL.</span></div>
+</section>
+
+<section aria-labelledby="e8" style="grid-column: 1 / -1; background: #FFFFFF; border: 2px solid #B42318; border-radius: 16px; padding: 24px; display: flex; flex-wrap: wrap; gap: 24px">
+<div style="flex: 1 1 420px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><path d="M8 4v5M16 4v5M6 9h12v3a6 6 0 0 1-12 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path><path d="M12 18v3M3 3l18 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div><h2 id="e8" style="margin: 0; font-size: 20px; color: #B42318">The device disconnected while writing</h2><p style="margin: 2px 0 0">vendor may be incomplete. The tool doesn't retry by itself.</p></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px">
+<span style="padding: 4px 10px; border-radius: 8px; background: #E3F4EC; color: #11734F; font-weight: 600">system written ✓</span>
+<span style="padding: 4px 10px; border-radius: 8px; background: #FDECEA; color: #B42318; font-weight: 600">vendor partial (61 %)</span>
+<span style="padding: 4px 10px; border-radius: 8px; background: #F0F2F5; color: #566070; font-weight: 600">boot not started</span>
+</div>
+<p style="margin: 0">Good news: boot (with lk2nd) was not touched yet, and EDL is in the boot ROM. The device can always be recovered.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-primary" type="button">Reconnect in EDL and flash again</button><button class="btn btn-ghost" type="button">Save report</button></div>
+</div>
+<div style="flex: 1 1 360px; background: #F0F2F5; border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 700">If reconnecting doesn't work</div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px">
+<li>Unplug power, hold Vol+ and Vol−, plug in: EDL always works.</li>
+<li>Flash the same set again from this tool.</li>
+<li>Or restore with native EDL from your backup:</li>
+</ol>
+<div class="mono" style="font-size: 12px; background: #10141A; color: #C9D1DA; border-radius: 8px; padding: 10px 12px">edl w vendor backups/2026-11-15-unit1-edl-los151/rl/vendor.bin</div>
+</div>
+</section>
+
+<section aria-labelledby="e9" style="background: #FFFFFF; border: 1px solid #B42318; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><path d="M4 5h16v14H4z" fill="none" stroke="currentColor" stroke-width="1.8"></path><path d="M8 10l3 2-3 2M13 15h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e9" style="margin: 0; font-size: 16px">Build failed at "Build"</h2><p style="margin: 2px 0 0; color: #566070">b34 (a1c09e2) didn't compile on the build PC. 4 min 12 s.</p></div>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F4EC; color: #11734F; white-space: nowrap">Nothing was flashed</span>
+</div>
+<div class="mono" style="font-size: 12px; background: #10141A; color: #C9D1DA; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 1px">
+<div>FAILED: out/soong/.intermediates/…/libgallium_dri.so</div>
+<div>error: use of undeclared identifier 'FD5_MSRTT'</div>
+<div>ninja: build stopped: subcommand failed.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-ghost" type="button">Open full log</button><button class="btn btn-ghost" type="button">Retry build</button></div>
+</section>
+
+<section aria-labelledby="e10" style="background: #FFFFFF; border: 1px solid #B42318; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #B42318"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"></circle><path d="M12 7v5M12 15.5v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e10" style="margin: 0; font-size: 16px">No boot after 6 minutes</h2><p style="margin: 2px 0 0; color: #566070">b33 was written and verified, but Android didn't finish starting.</p></div>
+</div>
+<p style="margin: 0">Your data is still there. Going back to the previous build keeps it.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-primary" type="button">Flash previous build (b32)</button><button class="btn btn-ghost" type="button">Wait 3 more minutes</button></div>
+<details><summary>Details</summary><div class="mono" style="font-size: 12px; color: #566070">lk2nd fastboot reachable · adb not seen · last pstore: empty</div></details>
+</section>
+
+<section aria-labelledby="e11" style="background: #FFFFFF; border: 1px solid #DDE1E7; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #566070"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"></circle><path d="M12 11v5M12 7.5v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e11" style="margin: 0; font-size: 16px">2 setup items skipped</h2><p style="margin: 2px 0 0; color: #566070">Not errors: this Kiosk Satellite version doesn't ask for them.</p></div>
+</div>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+<li style="display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; background: #F0F2F5; border-radius: 8px"><span class="mono">READ_MEDIA_VISUAL_USER_SELECTED</span><span style="color: #566070">not requested by app</span></li>
+<li style="display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; background: #F0F2F5; border-radius: 8px"><span class="mono">NEARBY_WIFI_DEVICES</span><span style="color: #566070">not requested by app</span></li>
+</ul>
+</section>
+
+<section aria-labelledby="e12" style="background: #FFFFFF; border: 1px solid #E2B243; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: flex-start; gap: 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex: none; color: #7A4E00"><path d="M4 12h16M14 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="flex: 1 1 auto"><h2 id="e12" style="margin: 0; font-size: 16px">Unit 1 is ahead of GitHub</h2><p style="margin: 2px 0 0; color: #566070">The device runs b33 (8dde5d4); tsv-dev on GitHub is at b32 (3f27bc3).</p></div>
+</div>
+<p style="margin: 0">There is nothing newer to install. b33 only exists on this computer; push it to share it with the other units.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px"><button class="btn btn-ghost" type="button">Use local flash/ instead</button><button class="btn btn-ghost" type="button">Install b32 anyway…</button></div>
+</section>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2250}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

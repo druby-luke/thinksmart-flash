@@ -1,0 +1,54 @@
+import { WRITABLE, type WritablePartition } from '../core/device-profile.ts';
+import { FlashError } from '../core/errors.ts';
+import type { ImageSet, WritePlanItem } from '../core/types.ts';
+import type { EdlSession } from '../device/gateway.ts';
+import { log, TaskTracker, type FlowContext } from './context.ts';
+
+/** Every image is hashed against its catalog entry before the first write. A mismatch writes nothing. */
+export async function checkImages(ctx: FlowContext, set: ImageSet, plan: WritePlanItem[]): Promise<void> {
+  for (const item of plan) {
+    const t = new TaskTracker(ctx, 'flash', `check-${item.partition}`, item.file.name, 'Checking SHA256SUMS…');
+    t.start();
+    const got = await ctx.verifier.verify(set, item.file, (d, n) => t.progress(d, n), ctx.signal);
+    if (got !== item.file.sha256) {
+      t.fail('Hash mismatch');
+      throw new FlashError('image-corrupt', `${item.file.name} doesn’t match its SHA256SUMS line.`, 'untouched', {
+        file: item.file.name, expected: item.file.sha256, got, bytes: item.file.bytes,
+      });
+    }
+    t.done('Hash verified');
+  }
+  log(ctx, `image set ${set.tag}: ${plan.length} files match SHA256SUMS`);
+}
+
+/** Writes the plan in order (boot last). On a disconnect it reports exactly what is written, partial and untouched. */
+export async function writePlan(ctx: FlowContext, edl: EdlSession, plan: WritePlanItem[]): Promise<void> {
+  const trackers = new Map<WritablePartition, TaskTracker>();
+  for (const item of plan) {
+    trackers.set(item.partition, new TaskTracker(ctx, 'flash', `write-${item.partition}`, WRITABLE[item.partition].label, item.file.name));
+  }
+  const written: WritablePartition[] = [];
+  ctx.emit({ type: 'writing', active: true });
+  try {
+    for (const item of plan) {
+      const t = trackers.get(item.partition)!;
+      t.start('Writing…');
+      log(ctx, `program ${item.partition} start ${WRITABLE[item.partition].firstLba} bytes ${item.writtenBytes}`);
+      try {
+        await edl.write(item.partition, { name: item.file.name, bytes: item.writtenBytes, sha256: item.expectedSha256 },
+          (p) => t.progress(p.bytesDone, p.bytesTotal), ctx.signal);
+      } catch (e) {
+        const fraction = e instanceof FlashError && typeof e.details.fraction === 'number' ? e.details.fraction : undefined;
+        t.fail(fraction !== undefined ? `Partial (${Math.round(fraction * 100)} %)` : 'Interrupted');
+        const notStarted = plan.slice(plan.indexOf(item) + 1).map((i) => i.partition);
+        throw new FlashError('disconnected-during-write', `${item.partition} may be incomplete.`, 'partial-write', {
+          written, partial: item.partition, fraction, notStarted, cause: e instanceof Error ? e.message : String(e),
+        });
+      }
+      written.push(item.partition);
+      t.done('Written');
+    }
+  } finally {
+    ctx.emit({ type: 'writing', active: false });
+  }
+}

@@ -1,0 +1,181 @@
+// Companion server (PLAN.md §9): serves the app on 127.0.0.1 and does what a page can't —
+// read flash/ and backups/, read the loader from disk, fetch GitHub releases, write reports.
+// It never talks to the device; all USB traffic stays in the browser.
+
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
+import { extname, join, normalize, resolve } from 'node:path';
+import type { BackupSummary } from '../src/host/host.ts';
+import { findBackup, listSets, readLoader } from './catalog.ts';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const DEV = process.argv.includes('--dev');
+
+interface Config {
+  port: number;
+  flashDir: string;
+  backupsDir: string;
+  simBackupsDir: string;
+  loaderPath: string;
+}
+
+const expand = (p: string) => resolve(ROOT, p.replace(/^~(?=\/|$)/, homedir()));
+
+async function loadConfig(): Promise<Config> {
+  const base = JSON.parse(await readFile(join(ROOT, 'flashtool.config.json'), 'utf8')) as Config;
+  const local = await readFile(join(ROOT, 'flashtool.config.local.json'), 'utf8').then((t) => JSON.parse(t) as Partial<Config>, () => ({}));
+  const c = { ...base, ...local };
+  return { ...c, flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: expand(c.simBackupsDir), loaderPath: expand(c.loaderPath) };
+}
+
+const config = await loadConfig();
+
+function send(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function body<T>(req: IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T;
+}
+
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 120);
+
+// ---- GitHub releases (allowlisted repos only, cached for an hour) ------------------------------
+
+const RELEASE_REPOS = { 'kiosk-satellite': 'jxlarrea/kiosk-satellite', shizuku: 'RikkaApps/Shizuku' } as const;
+const releaseCache = new Map<string, { at: number; value: unknown }>();
+
+async function latestKioskSatellite() {
+  const key = 'kiosk-satellite';
+  const hit = releaseCache.get(key);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.value;
+  const r = await fetch(`https://api.github.com/repos/${RELEASE_REPOS[key]}/releases/latest`, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'thinksmart-flash' },
+  });
+  if (!r.ok) throw new Error(`GitHub ${r.status}`);
+  const rel = (await r.json()) as { tag_name: string; assets: { name: string; size: number; digest?: string; browser_download_url: string }[] };
+  const a = rel.assets.find((x) => x.name.endsWith('.arm64-v8a.apk'));
+  const value = a
+    ? { version: rel.tag_name, name: a.name, bytes: a.size, sha256: a.digest?.replace(/^sha256:/, '') ?? null, url: a.browser_download_url }
+    : null;
+  releaseCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+// ---- API -----------------------------------------------------------------------------------
+
+async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  const sim = url.searchParams.get('sim') === '1';
+  const backupsDir = sim ? config.simBackupsDir : config.backupsDir;
+  const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
+
+  if (req.method === 'GET' && url.pathname === '/api/config') {
+    send(res, 200, { flashDir: config.flashDir, backupsDir: config.backupsDir, loaderPath: config.loaderPath, dev: DEV });
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/sets') {
+    send(res, 200, await listSets(config.flashDir));
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/loader') {
+    send(res, 200, await readLoader(config.loaderPath));
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/releases/kiosk-satellite') {
+    try {
+      send(res, 200, await latestKioskSatellite());
+    } catch (e) {
+      send(res, 200, null);
+      console.warn('kiosk-satellite release:', e instanceof Error ? e.message : e);
+    }
+    return true;
+  }
+  if (parts[1] === 'backups') {
+    if (req.method === 'GET' && parts.length === 3) {
+      send(res, 200, await findBackup(backupsDir, parts[2]!));
+      return true;
+    }
+    if (req.method === 'POST' && parts.length === 2) {
+      const { serial, label } = await body<{ serial: string; label: string }>(req);
+      const dir = `${new Date().toISOString().slice(0, 10)}-${safeName(serial)}-${safeName(label)}${sim ? '-sim' : ''}`;
+      const meta: BackupSummary = { dir, serial, created: new Date().toISOString(), complete: false, files: [] };
+      await mkdir(join(backupsDir, dir), { recursive: true });
+      await writeFile(join(backupsDir, dir, 'backup.json'), JSON.stringify(meta, null, 2));
+      send(res, 200, { dir });
+      return true;
+    }
+    if (req.method === 'POST' && parts.length === 4) {
+      const dir = safeName(parts[2]!);
+      const path = join(backupsDir, dir, 'backup.json');
+      const meta = JSON.parse(await readFile(path, 'utf8')) as BackupSummary;
+      if (parts[3] === 'file') {
+        const f = await body<{ name: string; bytes: number; sha256: string }>(req);
+        meta.files.push({ name: safeName(f.name), bytes: f.bytes, sha256: f.sha256 });
+      } else if (parts[3] === 'finish') {
+        meta.complete = meta.files.length > 0;
+      }
+      await writeFile(path, JSON.stringify(meta, null, 2));
+      send(res, 200, { ...meta, dir });
+      return true;
+    }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/reports') {
+    const { tag, report } = await body<{ tag: string; report: unknown }>(req);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    // Simulated runs never write into the real flash/ folder.
+    const dir = sim ? join(ROOT, '.sim', 'reports') : join(config.flashDir, safeName(tag));
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, sim ? `${safeName(tag)}-${stamp}.json` : `flash-summary-${stamp}.json`);
+    await writeFile(path, JSON.stringify(report, null, 2));
+    send(res, 200, { path });
+    return true;
+  }
+  return false;
+}
+
+// ---- static app (production) ----------------------------------------------------------------
+
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json', '.woff2': 'font/woff2' };
+
+async function serveStatic(res: ServerResponse, pathname: string) {
+  const dist = join(ROOT, 'dist');
+  let p = normalize(join(dist, pathname));
+  if (!p.startsWith(dist)) return send(res, 403, { error: 'forbidden' });
+  try {
+    if ((await stat(p)).isDirectory()) p = join(p, 'index.html');
+  } catch {
+    p = join(dist, 'index.html');
+  }
+  res.writeHead(200, { 'content-type': TYPES[extname(p)] ?? 'application/octet-stream' });
+  createReadStream(p).pipe(res);
+}
+
+// ---- server -----------------------------------------------------------------------------------
+
+const vite = DEV ? await (await import('vite')).createServer({ root: ROOT, server: { middlewareMode: true }, appType: 'spa' }) : null;
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  try {
+    if (url.pathname.startsWith('/api/')) {
+      if (!(await api(req, res, url))) send(res, 404, { error: 'not found' });
+      return;
+    }
+    if (vite) vite.middlewares(req, res);
+    else await serveStatic(res, url.pathname);
+  } catch (e) {
+    console.error(e);
+    send(res, 500, { error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+server.listen(config.port, '127.0.0.1', () => {
+  console.log(`ThinkSmart Flash on http://localhost:${config.port}  (${DEV ? 'dev' : 'production'})`);
+  console.log(`  image sets: ${config.flashDir}`);
+  console.log(`  backups:    ${config.backupsDir}  (simulator: ${config.simBackupsDir})`);
+});

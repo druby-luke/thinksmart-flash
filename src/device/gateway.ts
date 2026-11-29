@@ -1,0 +1,68 @@
+// The device boundary. Flows only talk to these interfaces; the simulator (src/sim) implements
+// them now, the real WebUSB/node-usb protocol code (Sahara, Firehose, fastboot, adb) implements them in P1-P4.
+
+import type { WritablePartition } from '../core/device-profile.ts';
+import type { AndroidInfo, GptEntry, LoaderInfo, SaharaInfo, StorageInfo } from '../core/types.ts';
+
+export type DeviceMode = 'adb' | 'fastboot' | 'edl';
+
+export interface Progress {
+  bytesDone: number;
+  bytesTotal: number;
+}
+export type OnProgress = (p: Progress) => void;
+
+export interface AdbSession {
+  readonly mode: 'adb';
+  info(): Promise<AndroidInfo>;
+  getprop(key: string): Promise<string>;
+  /** Runs a shell command, resolves with stdout + exit code. */
+  shell(command: string): Promise<{ stdout: string; exitCode: number }>;
+  install(apk: { name: string; bytes: number; sha256: string }, onProgress?: OnProgress): Promise<void>;
+  reboot(target?: 'bootloader'): Promise<void>;
+}
+
+export interface FastbootSession {
+  readonly mode: 'fastboot';
+  getvar(name: string): Promise<string>;
+  oem(command: string): Promise<void>;
+}
+
+/** A source of bytes to write. The real implementation streams (and expands sparse images). */
+export interface WriteSource {
+  name: string;
+  /** Bytes that end up on the eMMC. */
+  bytes: number;
+  /** sha256 of those bytes. */
+  sha256: string;
+}
+
+export interface EdlSession {
+  readonly mode: 'edl';
+  /** Sahara hello: hardware identity, before any upload. */
+  identify(): Promise<SaharaInfo>;
+  uploadLoader(loader: LoaderInfo): Promise<void>;
+  storage(): Promise<StorageInfo>;
+  /** Primary and backup GPT entries (read only, there is no GPT write). */
+  readGpt(): Promise<{ primary: GptEntry[]; backup: GptEntry[] }>;
+  write(partition: WritablePartition, source: WriteSource, onProgress: OnProgress, signal?: AbortSignal): Promise<void>;
+  /** Reads the first `bytes` of a partition and returns their sha256. */
+  readHash(partition: string, bytes: number, onProgress: OnProgress, signal?: AbortSignal): Promise<string>;
+  /** Reads a whole partition for a backup; returns its size and sha256. */
+  readForBackup(partition: string, onProgress: OnProgress, signal?: AbortSignal): Promise<{ bytes: number; sha256: string }>;
+  reset(): Promise<void>;
+}
+
+export type Session = AdbSession | FastbootSession | EdlSession;
+
+export interface DeviceGateway {
+  readonly kind: 'simulated' | 'usb';
+  /** Asks the user to pick a device (WebUSB chooser) or returns the one that is already there. */
+  connect(): Promise<Session>;
+  /** Waits for the device to show up in a mode (after a reboot / re-enumeration). */
+  waitFor<M extends DeviceMode>(mode: M, timeoutMs: number, signal?: AbortSignal): Promise<Extract<Session, { mode: M }>>;
+  /** How many devices in that mode are attached right now. */
+  count(mode: DeviceMode): Promise<number>;
+  /** Fires when the device disappears (unplug, reboot). */
+  onDisconnect(listener: () => void): () => void;
+}

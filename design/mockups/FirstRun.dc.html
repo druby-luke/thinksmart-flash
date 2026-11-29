@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ThinkSmart Flash – first run</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0B63C1}a:hover{color:#084A91}
+.btn{font:inherit;font-size:14px;font-weight:600;border-radius:10px;padding:0 16px;min-height:44px;cursor:pointer;border:1px solid transparent;display:inline-flex;align-items:center;gap:8px}
+.btn-primary{background:#0B63C1;color:#FFFFFF}
+.btn-primary:disabled{opacity:.45;cursor:not-allowed}
+.btn-ghost{background:#FFFFFF;color:#14171C;border-color:#DDE1E7}
+.btn-ghost:hover{background:#F0F2F5}
+.btn:focus-visible{outline:3px solid #0B63C1;outline-offset:2px}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-ligatures:none}
+</style>
+</helmet>
+<div style="min-height: 900px; background: #F4F6F8; color: #14171C; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; justify-content: center; padding: 48px 24px; box-sizing: border-box">
+<div style="width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; align-items: center; gap: 12px">
+<svg width="36" height="36" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="3" width="24" height="16" rx="4" fill="none" stroke="#0B63C1" stroke-width="2"></rect><path d="M7 25h14M10 19l-1 6M18 19l1 6" stroke="#0B63C1" stroke-width="2" stroke-linecap="round"></path><path d="M11 11l2.5 2.5L18 9" fill="none" stroke="#0B63C1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div>
+<h1 style="margin: 0; font-size: 24px; font-weight: 700">Welcome to ThinkSmart Flash</h1>
+<p style="margin: 0; color: #566070">Three things before the first flash. This takes about a minute.</p>
+</div>
+</div>
+
+<section aria-labelledby="f1" style="background: #FFFFFF; border: 1px solid {{usbBorder}}; border-radius: 16px; padding: 20px 22px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex: none; {{usbDot}}">1</span>
+<h2 id="f1" style="margin: 0; font-size: 16px; flex: 1 1 auto">USB access</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; {{usbBadgeStyle}}">{{usbBadge}}</span>
+</div>
+<p style="margin: 0 0 0 40px; color: #566070">{{usbText}}</p>
+<sc-if value="{{usbTodo}}" hint-placeholder-val="{{ true }}">
+<div style="margin-left: 40px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<button class="btn btn-primary" type="button" onClick="{{ installUdev }}">Install USB rule</button>
+<span style="font-size: 13px; color: #566070">Asks for your password once (pkexec)</span>
+</div>
+<div class="mono" style="margin-left: 40px; font-size: 12px; color: #566070">/usr/lib/udev/rules.d/60-thinksmart-flashtool.rules · 05c6:9008 · 18d1:d00d · adb</div>
+</sc-if>
+</section>
+
+<section aria-labelledby="f2" style="background: #FFFFFF; border: 1px solid {{ldrBorder}}; border-radius: 16px; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex: none; {{ldrDot}}">2</span>
+<h2 id="f2" style="margin: 0; font-size: 16px; flex: 1 1 auto">Firehose loader</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; {{ldrBadgeStyle}}">{{ldrBadge}}</span>
+</div>
+<p style="margin: 0 0 0 40px; color: #566070">The small Lenovo-signed program the device runs in RAM to read and write its storage. It isn't included with this app; it comes from the Lenovo stock package on your computer.</p>
+<sc-if value="{{ldrTodo}}" hint-placeholder-val="{{ true }}">
+<button class="btn" type="button" onClick="{{ dropLoader }}" style="margin-left: 40px; border: 2px dashed #B9C1CC; background: #F7F8FA; color: #14171C; border-radius: 12px; min-height: 96px; justify-content: center; flex-direction: column; gap: 2px">
+<span>Drop <span class="mono" style="font-size: 13px">prog_emmc_firehose_8953_ddr.mbn</span> or the stock zip here</span>
+<span style="font-weight: 400; font-size: 13px; color: #566070">or click to choose · CD-18781Y.200628.084.zip works too</span>
+</button>
+<div style="margin-left: 40px; font-size: 13px; color: #566070">Not found at <span class="mono" style="font-size: 12px">~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn</span></div>
+</sc-if>
+<sc-if value="{{ldrOk}}" hint-placeholder-val="{{ false }}">
+<ul style="margin: 0 0 0 40px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<li style="padding: 10px 12px; border-radius: 10px; background: #E3F4EC"><div style="font-weight: 600; color: #11734F">ARM loader with signature ✓</div><div style="font-size: 12px; color: #3C5A4C">32-bit ELF · 9 segments · 3 certificates</div></li>
+<li style="padding: 10px 12px; border-radius: 10px; background: #E3F4EC"><div style="font-weight: 600; color: #11734F">Lenovo key for CD-18781Y ✓</div><div class="mono" style="font-size: 12px; color: #3C5A4C">root cert = b9eca30d…0c14</div></li>
+<li style="padding: 10px 12px; border-radius: 10px; background: #E3F4EC"><div style="font-weight: 600; color: #11734F">Known-good version ✓</div><div class="mono" style="font-size: 12px; color: #3C5A4C">82de7384…0887 · 377,196 bytes</div></li>
+<li style="padding: 10px 12px; border-radius: 10px; background: #F0F2F5"><div style="font-weight: 600">Final check at connect</div><div style="font-size: 12px; color: #566070">matched against the device's PK_HASH</div></li>
+</ul>
+<div class="mono" style="margin-left: 40px; font-size: 12px; color: #566070">{{ldrPath}}</div>
+</sc-if>
+</section>
+
+<section aria-labelledby="f3" style="background: #FFFFFF; border: 1px solid #DDE1E7; border-radius: 16px; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex: none; background: #11734F; color: #FFFFFF">3</span>
+<h2 id="f3" style="margin: 0; font-size: 16px; flex: 1 1 auto">Folders and builds</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F4EC; color: #11734F">Ready</span>
+</div>
+<div style="margin-left: 40px; display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: 10px 14px; align-items: center">
+<span style="font-weight: 600">Backups</span><span class="mono" style="font-size: 12px; color: #566070; overflow-wrap: anywhere">~/ThinkSmartFlash/backups</span><button class="btn btn-ghost" type="button" style="min-height: 36px">Change</button>
+<span style="font-weight: 600">Builds from</span><span style="color: #566070">GitHub Releases (druby-luke/thinksmart-view-lineageos24)</span><button class="btn btn-ghost" type="button" style="min-height: 36px">Change</button>
+<span style="font-weight: 600">Build PC</span><span style="color: #566070">Not set up. Only needed to build from tsv-dev yourself.</span><button class="btn btn-ghost" type="button" style="min-height: 36px">Import local.env</button>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<button class="btn btn-primary" type="button" disabled="{{notReady}}">Connect a ThinkSmart</button>
+<span aria-live="polite" style="font-size: 13px; color: #566070">{{readyText}}</span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = Object.assign({ usb: false, ldr: false }, this.state || {});
+    const ok = 'background: #E3F4EC; color: #11734F';
+    const todo = 'background: #FFF3D6; color: #7A4E00';
+    return {
+      usbTodo: !S.usb, usbBorder: S.usb ? '#DDE1E7' : '#E2B243',
+      usbDot: S.usb ? 'background: #11734F; color: #FFFFFF' : 'border: 2px solid #E2B243; color: #7A4E00',
+      usbBadge: S.usb ? 'Ready' : 'Action needed', usbBadgeStyle: S.usb ? ok : todo,
+      usbText: S.usb ? 'USB rule installed. The app can talk to the ThinkSmart in EDL, lk2nd fastboot and adb without root.' : 'Linux only lets programs open USB devices they have a rule for. The app adds one for the ThinkSmart modes.',
+      installUdev: () => this.setState({ usb: true }),
+      ldrTodo: !S.ldr, ldrOk: S.ldr, ldrBorder: S.ldr ? '#DDE1E7' : '#E2B243',
+      ldrDot: S.ldr ? 'background: #11734F; color: #FFFFFF' : 'border: 2px solid #E2B243; color: #7A4E00',
+      ldrBadge: S.ldr ? 'Verified' : 'Needed', ldrBadgeStyle: S.ldr ? ok : todo,
+      ldrPath: 'from CD-18781Y.200628.084.zip → saved to ~/.config/thinksmart-flash/loader/',
+      dropLoader: () => this.setState({ ldr: true }),
+      notReady: !(S.usb && S.ldr),
+      readyText: (S.usb && S.ldr) ? 'All set.' : 'Finish steps 1 and 2 to continue. (Mockup: click the buttons.)'
+    };
+  }
+}
+</script>
+</body>
+</html>
