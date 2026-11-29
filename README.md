@@ -1,16 +1,118 @@
-# ThinkSmart Flash
+# ThinkSmart Flash: install LineageOS 24 on the Lenovo ThinkSmart View from your browser
 
-Flash or update a Lenovo ThinkSmart View (CD-18781Y) to LineageOS 24 from Chromium, then set up
-Kiosk Satellite. Plan: [PLAN.md](PLAN.md) · approved mockups: [design/mockups](design/mockups).
+**ThinkSmart Flash** is a free, open-source flash tool for the **Lenovo ThinkSmart View (CD-18781Y)**. It installs
+or updates **LineageOS 24 (Android 17)** over USB from Chrome or Edge, with nothing to install but a small
+local server. Afterwards it sets the unit up as a **Home Assistant wall panel** with
+[Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite), [Shizuku](https://github.com/RikkaApps/Shizuku),
+the right permissions and animations off.
 
-**Status: P5, update + setup work end to end on a real device.** From LineageOS 24 (USB debugging on) the tool
-goes ADB → lk2nd → EDL on its own, identifies the unit (Sahara), loads the Lenovo programmer, checks the
-partition table, makes a verified backup, checks the image hashes, writes (boot last), reads everything back
-(VERIFY OK), reboots and waits for Android, all with its own WebUSB code. From 15.1/stock: EDL by buttons.
-Then it installs and sets up Kiosk Satellite (+ Shizuku) and checks every item. The whole wizard also runs
-on the **simulated device** at `?sim=1`.
+No QFIL, no Python edl scripts, no fastboot commands: the tool speaks Qualcomm **EDL (Sahara + Firehose)**,
+**fastboot** and **ADB** itself over **WebUSB**, makes a verified backup first, writes only the Android
+partitions, and reads every byte back before it lets the device reboot.
 
-## Run
+![ThinkSmart Flash start screen: newest LineageOS 24 build for the Lenovo ThinkSmart View, loader check and install options](docs/images/home.png)
+
+## Features
+
+- **One-click update** of a ThinkSmart View that already runs LineageOS 24: the tool reboots it into EDL by
+  itself (ADB → lk2nd fastboot → EDL), flashes system, vendor and boot, verifies and boots it again. Data,
+  Wi-Fi and Kiosk Satellite stay. About 4 minutes.
+- **Clean install** from stock Lenovo firmware or LineageOS 15.1 (enter EDL with the volume buttons; the tool
+  shows how).
+- **Verified backup first.** Before anything is written, the unit-specific partitions (persist, modem data,
+  devinfo, …) plus boot, system and vendor are saved and hash-checked. Flashing stays locked without one.
+- **Readback verification.** Every written partition is read back from the eMMC and compared with the
+  image set's SHA-256 (`VERIFY OK`). A mismatch keeps the device in EDL so it can be fixed on the spot.
+- **Safe by design.** The bootloader (aboot), persist, modem, TrustZone and the partition table can't be
+  written at all, the device's HWID and signing key are checked, and the partition table must match the
+  stock layout before the first byte is written.
+- **Loader check.** The Lenovo-signed Firehose programmer is never bundled: point the tool at the stock
+  firmware zip (or the `.mbn`) and it checks the signature chain against the device before using it.
+- **Kiosk setup** for Home Assistant: installs the newest Kiosk Satellite (sha256 checked against the
+  GitHub release) and Shizuku, grants permissions and special access, sets the accessibility service,
+  notification listener, battery whitelist, optional device owner and no lock screen, turns animations
+  off, then checks every item.
+- **Clear feedback**: progress, speed and time left per partition, plain-language error cards that say
+  whether anything was written and what to do next, light and dark theme.
+- **Simulator** with 12 scenarios (unplugged cable, wrong loader, readback mismatch, …) to try the whole
+  wizard without a device.
+
+## Screenshots
+
+| Detect: ADB → fastboot → EDL, identity and partition table | Flashing with per-partition progress |
+|---|---|
+| ![Detect step: the ThinkSmart View is switched from Android to EDL, HWID and PK_HASH checked, both GPT copies match the stock layout](docs/images/detect.png) | ![Flash step: system, vendor and boot written over USB with speed and time left; aboot, persist, modem and GPT can never be written](docs/images/flash.png) |
+| **Readback: VERIFY OK** | **A mismatch keeps the device safe in EDL** |
+| ![Verify step: every partition read back and hashed, VERIFY OK before reboot is allowed](docs/images/verify.png) | ![Error card: readback mismatch on vendor, reboot locked, one click rewrites the partition](docs/images/error-readback.png) |
+| **Kiosk Satellite setup, every item checked** | **Entering EDL by hand (dark theme)** |
+| ![Setup step: Kiosk Satellite, permissions, special access, accessibility, Shizuku, device owner, lock screen and animations, all verified](docs/images/setup.png) | ![Dark theme: instructions to put the ThinkSmart View in EDL mode with the volume buttons](docs/images/dark-enter-edl.png) |
+
+## Quick start
+
+1. Install [Node.js](https://nodejs.org) 24+ and [pnpm](https://pnpm.io), then:
+   ```sh
+   git clone https://github.com/druby-luke/thinksmart-flash.git
+   cd thinksmart-flash
+   pnpm install
+   pnpm start          # opens on http://localhost:8787
+   ```
+2. Get the Lenovo stock firmware `CD-18781Y.200628.084.zip`; the tool only reads the Firehose loader from it.
+3. Put a LineageOS 24 image set in the flash folder (see *Settings* below).
+4. Open http://localhost:8787 in **Chrome, Edge or another Chromium browser** (WebUSB), connect the ThinkSmart
+   with USB-C to a USB 2.0 port, and click **Update** or **Clean install**.
+
+On Linux, give your user access to the device with udev rules for `05c6:9008` (EDL) and Android/fastboot
+devices, and stop a running adb server (`adb kill-server`) so it doesn't hold the USB interface.
+
+## Supported devices
+
+| Device | Status |
+|---|---|
+| Lenovo ThinkSmart View **CD-18781Y** (MSM8953 / Snapdragon 624, 2 GB) | Supported: update and clean install tested |
+| Other ThinkSmart models or other Qualcomm devices | Refused on purpose (HWID and signing key are pinned) |
+
+## How it works
+
+| Step | What happens |
+|---|---|
+| Detect | ADB → `reboot bootloader` → lk2nd fastboot → `oem reboot-edl` → EDL (05c6:9008). Sahara reads HWID, PK_HASH and serial |
+| Loader | The Lenovo-signed `prog_emmc_firehose_8953_ddr.mbn` is checked (ARM ELF, root certificate = device PK_HASH, known-good hash) and sent into RAM |
+| Backup | Firehose reads the unit-only partitions and the Android partitions; the local server saves and re-hashes them |
+| Flash | Sparse images are expanded on the fly; system and vendor first, boot last |
+| Verify | Every partition is read back (only the written length) and hashed against `SHA256SUMS` / `EXPANDED.tsv` |
+| Boot | Firehose reset, wait for ADB and `sys.boot_completed`, check that the update kept the apps and settings |
+| Setup | Kiosk Satellite + Shizuku over ADB, then a read-back of every setting |
+
+Built with TypeScript, React and Vite; ADB over WebUSB uses [Tango](https://github.com/yume-chan/ya-webadb).
+Sahara, Firehose, fastboot, GPT and the Android sparse format are implemented in this repo.
+The full design and status are in [PLAN.md](PLAN.md).
+
+## FAQ
+
+**Does it work without a ThinkSmart connected?** Yes: open `http://localhost:8787/?sim=1` for the simulator.
+
+**Can it brick my ThinkSmart View?** It never writes the bootloader, TrustZone, modem, persist or the partition
+table, so EDL mode (volume buttons) always stays reachable, and a backup is required before flashing.
+As with any flashing tool: use at your own risk.
+
+**Why is the Firehose loader not included?** It's Qualcomm/Lenovo code without a redistribution licence. The tool
+reads it from the official stock firmware zip.
+
+**Which browsers work?** Chromium-based browsers with WebUSB: Chrome, Edge, Brave, Opera. Not Firefox or Safari.
+An installable desktop app (rpm, deb, AppImage, exe) is planned.
+
+## Status
+
+Update, setup and the browser wizard are tested end to end on a real ThinkSmart View (VERIFY OK, boot in ~40 s).
+A clean install on a fresh unit and the desktop app are next; see [PLAN.md](PLAN.md).
+
+## Licence
+
+Apache-2.0. Not affiliated with Lenovo, Qualcomm, LineageOS or Home Assistant.
+
+---
+
+## Run it
 
 Needs Node ≥ 24 (installed user-locally in `~/.local/opt/node`; put `~/.local/opt/node/bin` on your PATH).
 
@@ -60,17 +162,17 @@ Settings are in `flashtool.config.json`; override any of them in `flashtool.conf
 
 Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into your real folders.
 
-## Layout
+## Code layout
 
 | Path | What |
 |---|---|
 | `src/core/` | Device pins (HWID, PK_HASH, partition LBAs, write order), write planning, loader checks + loader files (zip), CRC. No I/O |
 | `src/usb/` | WebUSB bulk pipe (timeouts without losing data) and the `UsbGateway` (navigator.usb or node-usb) |
 | `src/adb/`, `src/fastboot/` | ADB over WebUSB (Tango), minimal fastboot (getvar, `oem reboot-edl` only) |
-| `src/edl/` | Sahara, Firehose (read-only in P1), GPT parsing, `RealEdlSession` |
+| `src/edl/` | Sahara, Firehose (read, program, reset), GPT parsing, `RealEdlSession` |
 | `src/image/` | Streaming sparse expansion and hashing (what is hashed is what gets written) |
-| `tools/` | Hardware checks from Node: `edl-probe.ts`, `real-flow.ts` |
-| `src/device/gateway.ts` | The device boundary: `AdbSession`, `FastbootSession`, `EdlSession`. P1–P4 implement it over USB |
+| `tools/` | Hardware checks from Node: `edl-probe.ts`, `real-flow.ts`, `verify-set.ts` |
+| `src/device/gateway.ts` | The device boundary: `AdbSession`, `FastbootSession`, `EdlSession`, implemented over WebUSB and by the simulator |
 | `src/sim/` | The simulated ThinkSmart + scenarios + sample sets |
 | `src/flows/` | detect → backup → flash → verify → boot → setup, and the `FlashSession` controller (no React) |
 | `src/host/` | Files and network via the companion server (later: Electron IPC) |
