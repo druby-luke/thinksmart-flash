@@ -66,8 +66,9 @@ devices, and stop a running adb server (`adb kill-server`) so it doesn't hold th
 
 ## Desktop app (Linux and Windows)
 
-The same tool as an installable app, no Node.js or browser needed. Packages are built by GitHub Actions
-(`desktop` workflow); tagged versions end up as a draft release with `SHA256SUMS`.
+The same tool as an installable app, no Node.js or browser needed. **Download it from
+[Releases](https://github.com/druby-luke/thinksmart-flash/releases/latest)** (built by GitHub Actions from each
+version tag, with `SHA256SUMS`).
 
 | Package | For | USB access |
 |---|---|---|
