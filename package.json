@@ -16,6 +16,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "@noble/hashes": "^2.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -23,10 +24,12 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/w3c-web-usb": "^1.0.14",
     "@vitejs/plugin-react": "^6.3.0",
     "playwright-core": "^1.65.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
+    "usb": "^2.19.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
   }

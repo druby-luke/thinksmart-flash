@@ -71,6 +71,7 @@ export class MemoryHost implements Host {
 
   async listSets() { return this.opts.sets ?? SAMPLE_SETS; }
   async getLoader() { return this.opts.loader === undefined ? simLoader() : this.opts.loader; }
+  async getLoaderBytes() { return new Uint8Array(0); }
   async findBackup(serial: string) { return [...this.backups.values()].find((b) => b.serial === serial && b.complete) ?? null; }
 
   async createBackup(serial: string, label: string): Promise<BackupWriter> {

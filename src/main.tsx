@@ -1,9 +1,11 @@
 import { StrictMode, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ScaledClock } from './core/clock.ts';
+import { realClock, ScaledClock } from './core/clock.ts';
 import type { ImageSet } from './core/types.ts';
 import { FlashSession } from './flows/session.ts';
+import type { ImageVerifier } from './host/host.ts';
 import { BrowserHost } from './host/host.ts';
+import { UsbGateway } from './usb/webusb-gateway.ts';
 import { SimGateway } from './sim/device.ts';
 import { SAMPLE_SETS, SimVerifier, simLoader } from './sim/host.ts';
 import { scenarioById } from './sim/scenarios.ts';
@@ -11,8 +13,9 @@ import { App } from './ui/App.tsx';
 import './ui/styles.css';
 
 /**
- * P0: the device is always simulated. Real USB (WebUSB Sahara/Firehose, fastboot, adb) arrives in P1–P4
- * behind the same DeviceGateway interface. The image sets are real: they come from your flash/ folder.
+ * Real device (WebUSB) by default; `?sim=1` or `?scenario=…` runs the simulator instead.
+ * P1: the real path is read-only (EDL detect, loader, GPT, backup). Writing arrives in P3, ADB/fastboot in P4.
+ * The image sets are real either way: they come from your flash/ folder.
  */
 class SimHost extends BrowserHost {
   constructor(private readonly scenarioLoader: ReturnType<typeof simLoader>) {
@@ -38,6 +41,29 @@ function createSession(scenarioId: string, speed: number): FlashSession {
   return session;
 }
 
+/** Image hashing before a write arrives with the write path (P2/P3); the flash step is locked until then. */
+const noVerifier: ImageVerifier = {
+  verify: () => Promise.reject(new Error('Image verification arrives in P2.')),
+};
+
+function createRealSession(): FlashSession {
+  const host = new BrowserHost({ sim: false });
+  let session: FlashSession | null = null;
+  const gateway = new UsbGateway({
+    usb: navigator.usb,
+    loaderBytes: (info) => host.getLoaderBytes(info),
+    log: (text) => session?.log(text),
+    onPermissionNeeded: (v) => session?.setUsbPermissionNeeded(v),
+  });
+  session = new FlashSession({ gateway, host, verifier: noVerifier, clock: realClock });
+  return session;
+}
+
+function RealRoot() {
+  const session = useMemo(createRealSession, []);
+  return <App session={session} sim={null} />;
+}
+
 function Root() {
   const params = new URLSearchParams(location.search);
   const [cfg, setCfg] = useState({ scenario: params.get('scenario') ?? 'update', speed: Number(params.get('speed') ?? 5), n: 0 });
@@ -60,8 +86,11 @@ function Root() {
 const theme = new URLSearchParams(location.search).get('theme');
 if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
 
+const params = new URLSearchParams(location.search);
+const simulated = params.get('sim') === '1' || params.has('scenario') || !('usb' in navigator);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Root />
+    {simulated ? <Root /> : <RealRoot />}
   </StrictMode>,
 );

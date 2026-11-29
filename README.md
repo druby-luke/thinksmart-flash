@@ -3,8 +3,10 @@
 Flash or update a Lenovo ThinkSmart View (CD-18781Y) to LineageOS 24 from Chromium, then set up
 Kiosk Satellite. Plan: [PLAN.md](PLAN.md) · approved mockups: [design/mockups](design/mockups).
 
-**Status: P0.** The whole wizard runs against a **simulated device**. The image sets are real (read from
-your `flash/` folder), the device isn't: nothing talks to USB yet. Real EDL (Sahara/Firehose) is P1.
+**Status: P1, read-only on a real device.** With a ThinkSmart in EDL, the tool identifies it (Sahara), loads
+the Lenovo programmer, checks the partition table and makes a verified backup, all with its own WebUSB code.
+Writing is P3; until then the flash step is locked on a real device. The whole wizard (including flashing,
+boot and setup) still runs against the **simulated device** at `?sim=1`.
 
 ## Run
 
@@ -13,12 +15,26 @@ Needs Node ≥ 24 (installed user-locally in `~/.local/opt/node`; put `~/.local/
 ```sh
 pnpm install       # or: npm install
 pnpm dev           # http://localhost:8787  (API + app on one port)
-pnpm test          # 22 flow tests against the simulator (every scenario)
+pnpm test          # flow tests against the simulator + P1 tests (zip, GPT, loader checks, Sahara/Firehose)
+FLASH_NET=1 pnpm test   # also reads the loader out of the real 1.3 GB Lenovo zip with HTTP range requests
 pnpm typecheck
-pnpm exec tsx tests/e2e/walkthrough.ts .sim/shots   # drives the UI in headless Chrome, one screenshot per screen
+pnpm exec tsx tests/e2e/walkthrough.ts .sim/shots   # simulator: drives the UI in headless Chrome, one screenshot per screen
+pnpm exec tsx tests/e2e/real-mode.ts .sim/shots     # real-device mode: home + the "enter EDL" card
 ```
 
-URL options: `?scenario=<id>&speed=<1|5|10|30>&theme=<light|dark>`. The **Simulator** button in the top bar
+Real device (Linux): the udev rule for 05c6:9008 (`51-edl.rules`, `TAG+="uaccess"`) must be installed, and
+nothing else may hold the device (bkerler edl, QFIL). Open http://localhost:8787, start, and pick
+**QUSB__BULK** in Chrome's device list. EDL devices have no USB serial, so Chrome asks again after every
+new EDL entry.
+
+Hardware tools (read-only, node-usb, same code as the page):
+
+```sh
+pnpm exec tsx tools/edl-probe.ts --parts boot,persist --compare <backup dir with SHA256SUMS.rl> [--reset] [--trace]
+pnpm exec tsx tools/real-flow.ts --backup --compare <backup dir> --restart   # the app's detect + backup flow, needs pnpm dev
+```
+
+Simulator URL options: `?sim=1` or `?scenario=<id>&speed=<1|5|10|30>&theme=<light|dark>`. The **Simulator** button in the top bar
 switches scenarios: update from b32, clean install from 15.1 (manual EDL), USB claimed, EDL never appears,
 two devices, non-stock GPT, wrong loader, untested loader, corrupt image, readback mismatch, unplug while
 writing, no boot.
@@ -30,7 +46,10 @@ backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into
 
 | Path | What |
 |---|---|
-| `src/core/` | Device pins (HWID, PK_HASH, partition LBAs, write order), write planning, GPT and loader checks. No I/O |
+| `src/core/` | Device pins (HWID, PK_HASH, partition LBAs, write order), write planning, loader checks + loader files (zip), CRC. No I/O |
+| `src/usb/` | WebUSB bulk pipe (timeouts without losing data) and the `UsbGateway` (navigator.usb or node-usb) |
+| `src/edl/` | Sahara, Firehose (read-only in P1), GPT parsing, `RealEdlSession` |
+| `tools/` | Hardware checks from Node: `edl-probe.ts`, `real-flow.ts` |
 | `src/device/gateway.ts` | The device boundary: `AdbSession`, `FastbootSession`, `EdlSession`. P1–P4 implement it over USB |
 | `src/sim/` | The simulated ThinkSmart + scenarios + sample sets |
 | `src/flows/` | detect → backup → flash → verify → boot → setup, and the `FlashSession` controller (no React) |

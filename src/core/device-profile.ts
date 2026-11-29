@@ -57,7 +57,7 @@ export const IMAGE_FOR: Record<WritablePartition, string> = {
 export const UNIT_ONLY = ['persist', 'modemst1', 'modemst2', 'fsg', 'fsc', 'devinfo', 'config', 'oem'] as const;
 
 /** What a backup contains (in this order). */
-export const BACKUP_PARTITIONS = ['gpt', ...UNIT_ONLY, 'boot', 'vendor', 'system'] as const;
+export const BACKUP_PARTITIONS = ['gpt', 'gpt-backup', ...UNIT_ONLY, 'boot', 'vendor', 'system'] as const;
 
 export const KIOSK_SATELLITE = {
   pkg: 'me.jxl.kiosk_satellite',

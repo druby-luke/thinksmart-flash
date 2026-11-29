@@ -4,9 +4,11 @@
  */
 export type FlashErrorCode =
   | 'usb-claimed'
+  | 'usb-protocol'
   | 'device-timeout'
   | 'multiple-devices'
   | 'wrong-device'
+  | 'edl-stale'
   | 'gpt-mismatch'
   | 'loader-missing'
   | 'loader-wrong-device'

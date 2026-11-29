@@ -6,7 +6,7 @@ import type { FlashSession, SessionState } from '../flows/session.ts';
 import { PRESETS, type AnimationScale, type SetupOptions } from '../flows/setup.ts';
 import { bytes, eta, shortHash } from './format.ts';
 import { CheckCircle, Lock, Shield } from './icons.tsx';
-import { Bar, EnterEdlCard, PartitionRow, ScreenHeader, TaskIcon, TaskList, UsbDebuggingCard } from './parts.tsx';
+import { Bar, EnterEdlCard, LoaderLine, PartitionRow, ScreenHeader, TaskIcon, TaskList, UsbDebuggingCard } from './parts.tsx';
 
 interface P {
   s: SessionState;
@@ -64,6 +64,7 @@ export function Home({ s, session }: P) {
               <button type="button" className="btn btn-primary" onClick={() => void session.start('update')} disabled={!set}>Update a ThinkSmart to {buildName(set)}</button>
               <span className="small muted">Keeps all data · about 5 minutes including readback and boot</span>
             </div>
+            <LoaderLine s={s} session={session} />
           </>
         )}
       </section>
@@ -93,8 +94,8 @@ export function Detect({ s, session }: P) {
   const done = s.steps.detect === 'done';
   return (
     <div className="stack">
-      <ScreenHeader title={done ? 'Device verified' : 'Connecting in EDL mode'} sub="EDL is the boot-ROM mode the tool writes in. From LineageOS 24 the tool gets there on its own; no buttons needed." />
-      {s.attention === 'enter-edl' || s.attention === 'edl-slow' ? <EnterEdlCard slow={s.attention === 'edl-slow'} /> : null}
+      <ScreenHeader title={done ? 'Device verified' : 'Connecting in EDL mode'} sub={session.isSimulated ? 'EDL is the boot-ROM mode the tool writes in. From LineageOS 24 the tool gets there on its own; no buttons needed.' : 'EDL is the boot-ROM mode the tool writes in. For now, enter it with the buttons; switching from LineageOS 24 automatically arrives in a later build.'} />
+      {s.attention === 'enter-edl' || s.attention === 'edl-slow' ? <EnterEdlCard slow={s.attention === 'edl-slow'} onChoose={s.usbPermissionNeeded ? () => void session.requestUsb() : undefined} /> : null}
       <TaskList tasks={s.tasks.detect} placeholder={['Connected over ADB', 'Reboot to bootloader', 'lk2nd fastboot found', 'Switch to EDL', 'EDL device found', 'Device identity', 'Loader', 'Storage and partition table']} />
       {done && (
         <div className="row">
@@ -203,7 +204,7 @@ export function Flash({ s, session }: P) {
   const t = { done: written, total, value: total ? (written / total) * 100 : 0, etaS: activeRate ? (total - written) / activeRate : undefined };
   const failed = s.steps.flash === 'failed';
   const checking = checks.some((c) => c.status === 'active');
-  const blocked = !plan || (clean && erase.trim().toUpperCase() !== 'ERASE') || !s.backup;
+  const blocked = !plan || (clean && erase.trim().toUpperCase() !== 'ERASE') || !s.backup || !session.canWrite;
   const serial = s.sahara?.serial ?? '';
   return (
     <div className="stack">
@@ -265,6 +266,12 @@ export function Flash({ s, session }: P) {
           </>
         )}
         {!s.backup && <span className="small status-bad">Flashing is locked until this unit has a backup.</span>}
+        {!session.canWrite && !started && (
+          <>
+            <span className="small muted">Read-only preview: writing to a real device arrives in the next build (P3).</span>
+            <button type="button" className="btn btn-ghost" onClick={() => void session.restartDevice()}>Restart the device</button>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 // The host boundary: everything that needs local files or the network.
 // BrowserHost talks to the companion server (server/index.ts); ElectronHost (P8) will use IPC.
 
+import { FlashError } from '../core/errors.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
 
 export interface BackupSummary {
@@ -11,10 +12,18 @@ export interface BackupSummary {
   files: { name: string; bytes: number; sha256: string }[];
 }
 
+export interface BackupFileSink {
+  write(chunk: Uint8Array): Promise<void>;
+  /** The host re-reads the saved file and checks it against what the device read. */
+  close(bytes: number, sha256: string): Promise<void>;
+}
+
 export interface BackupWriter {
   readonly dir: string;
-  /** P0: metadata only (simulated reads). P1 streams the partition bytes to disk. */
+  /** Metadata only (the simulator's reads have no bytes). */
   addFile(name: string, bytes: number, sha256: string): Promise<void>;
+  /** Real reads: the bytes go to disk. */
+  openFile?(name: string): BackupFileSink;
   finish(): Promise<BackupSummary>;
 }
 
@@ -29,6 +38,9 @@ export interface ApkRelease {
 export interface Host {
   listSets(): Promise<ImageSet[]>;
   getLoader(): Promise<LoaderInfo | null>;
+  getLoaderBytes(info: LoaderInfo): Promise<Uint8Array>;
+  /** Loader option B: a file the person picked replaces the configured one for this session. */
+  setLoaderOverride?(loader: { info: LoaderInfo; bytes: Uint8Array } | null): void;
   findBackup(serial: string): Promise<BackupSummary | null>;
   createBackup(serial: string, label: string): Promise<BackupWriter>;
   kioskSatelliteRelease(): Promise<ApkRelease | null>;
@@ -41,7 +53,12 @@ export interface ImageVerifier {
 }
 
 export class BrowserHost implements Host {
+  private override: { info: LoaderInfo; bytes: Uint8Array } | null = null;
   constructor(private readonly opts: { sim: boolean }) {}
+
+  setLoaderOverride(loader: { info: LoaderInfo; bytes: Uint8Array } | null) {
+    this.override = loader;
+  }
 
   private async json<T>(url: string, init?: RequestInit): Promise<T> {
     const r = await fetch(url, init);
@@ -58,7 +75,15 @@ export class BrowserHost implements Host {
   }
 
   getLoader(): Promise<LoaderInfo | null> {
+    if (this.override) return Promise.resolve(this.override.info);
     return this.json<LoaderInfo | null>('/api/loader');
+  }
+
+  async getLoaderBytes(info: LoaderInfo): Promise<Uint8Array> {
+    if (this.override && this.override.info.sha256 === info.sha256) return this.override.bytes;
+    const r = await fetch('/api/loader/bytes');
+    if (!r.ok) throw new Error(`loader: ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
   }
 
   findBackup(serial: string): Promise<BackupSummary | null> {
@@ -78,8 +103,39 @@ export class BrowserHost implements Host {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+    const base = `/api/backups/${encodeURIComponent(dir)}`;
+    const openFile = (name: string) => {
+      let offset = 0;
+      let pending: Uint8Array[] = [];
+      let pendingBytes = 0;
+      const flush = async () => {
+        if (!pendingBytes) return;
+        const blob = new Blob(pending as BlobPart[]);
+        const r = await fetch(`${base}/chunk/${encodeURIComponent(name)}?offset=${offset}${this.opts.sim ? '&sim=1' : ''}`, { method: 'POST', body: blob });
+        if (!r.ok) throw new Error(`backup ${name}: ${r.status} ${await r.text()}`);
+        offset += pendingBytes;
+        pending = [];
+        pendingBytes = 0;
+      };
+      return {
+        write: async (chunk: Uint8Array) => {
+          pending.push(chunk);
+          pendingBytes += chunk.length;
+          if (pendingBytes >= 16 << 20) await flush();
+        },
+        close: async (bytes: number, sha256: string) => {
+          await flush();
+          const r = await fetch(`${base}/close/${encodeURIComponent(name)}${this.q()}`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bytes, sha256 }),
+          });
+          if (!r.ok) throw new FlashError('backup-required', `The saved copy of ${name} doesn't match what was read from the device.`, 'untouched', { response: await r.text() });
+          files.push({ name, bytes, sha256 });
+        },
+      };
+    };
     return {
       dir,
+      openFile,
       addFile: async (name, bytes, sha256) => {
         files.push({ name, bytes, sha256 });
         await post({ name, bytes, sha256 }, 'file');

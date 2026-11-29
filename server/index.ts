@@ -2,8 +2,9 @@
 // read flash/ and backups/, read the loader from disk, fetch GitHub releases, write reports.
 // It never talks to the device; all USB traffic stays in the browser.
 
+import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -44,6 +45,21 @@ async function body<T>(req: IncomingMessage): Promise<T> {
 }
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 120);
+
+async function rawBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return Buffer.concat(chunks);
+}
+
+async function hashFile(path: string): Promise<string> {
+  const h = createHash('sha256');
+  for await (const c of createReadStream(path, { highWaterMark: 4 << 20 })) h.update(c as Buffer);
+  return h.digest('hex');
+}
+
+/** Backup files being uploaded: bytes so far + running hash, keyed by "<dir>/<name>". */
+const uploads = new Map<string, { bytes: number; hash: Hash }>();
 
 // ---- GitHub releases (allowlisted repos only, cached for an hour) ------------------------------
 
@@ -86,6 +102,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     send(res, 200, await readLoader(config.loaderPath));
     return true;
   }
+  if (req.method === 'GET' && url.pathname === '/api/loader/bytes') {
+    // Only to this machine's own page (127.0.0.1); the file never leaves the computer.
+    const bytes = await readFile(config.loaderPath);
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(bytes);
+    return true;
+  }
   if (req.method === 'GET' && url.pathname === '/api/releases/kiosk-satellite') {
     try {
       send(res, 200, await latestKioskSatellite());
@@ -107,6 +130,47 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       await mkdir(join(backupsDir, dir), { recursive: true });
       await writeFile(join(backupsDir, dir, 'backup.json'), JSON.stringify(meta, null, 2));
       send(res, 200, { dir });
+      return true;
+    }
+    // Streaming upload of one backup file: chunks in order, then close with the hash the device read gave.
+    if (req.method === 'POST' && parts.length === 5 && (parts[3] === 'chunk' || parts[3] === 'close')) {
+      const dir = safeName(parts[2]!);
+      const name = safeName(parts[4]!);
+      const key = `${sim ? 'sim:' : ''}${dir}/${name}`;
+      const part = join(backupsDir, dir, `${name}.part`);
+      if (parts[3] === 'chunk') {
+        const offset = Number(url.searchParams.get('offset'));
+        let u = uploads.get(key);
+        if (offset === 0) {
+          u = { bytes: 0, hash: createHash('sha256') };
+          uploads.set(key, u);
+          await writeFile(part, '');
+        }
+        if (!u || u.bytes !== offset) return send(res, 409, { error: `expected offset ${u?.bytes ?? 0}, got ${offset}` }), true;
+        const data = await rawBody(req);
+        await appendFile(part, data);
+        u.hash.update(data);
+        u.bytes += data.length;
+        send(res, 200, { bytes: u.bytes });
+        return true;
+      }
+      const want = await body<{ bytes: number; sha256: string }>(req);
+      const u = uploads.get(key);
+      uploads.delete(key);
+      const streamed = u?.hash.digest('hex');
+      // Read the saved file back from disk: the hash must match what came off the device.
+      const onDisk = await hashFile(part);
+      const size = (await stat(part)).size;
+      if (!u || u.bytes !== want.bytes || size !== want.bytes || streamed !== want.sha256 || onDisk !== want.sha256) {
+        send(res, 422, { error: `${name}: saved file does not match the device read`, bytes: size, sha256: onDisk });
+        return true;
+      }
+      await rename(part, join(backupsDir, dir, name));
+      const path = join(backupsDir, dir, 'backup.json');
+      const meta = JSON.parse(await readFile(path, 'utf8')) as BackupSummary;
+      meta.files = [...meta.files.filter((f) => f.name !== name), { name, bytes: size, sha256: onDisk }];
+      await writeFile(path, JSON.stringify(meta, null, 2));
+      send(res, 200, { name, bytes: size, sha256: onDisk });
       return true;
     }
     if (req.method === 'POST' && parts.length === 4) {

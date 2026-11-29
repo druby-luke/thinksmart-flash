@@ -3,8 +3,12 @@
 **Status (2026-11-29):**
 - D0 mockups approved (design/mockups).
 - **P0 done:** the wizard runs end to end on the simulated device, with the real `flash/` image sets.
-  - 22 flow tests pass, and the headless-Chrome walkthrough ran with no console errors.
-- **Next: P1** (loader module + read-only Sahara/Firehose + backup).
+- **P1 done (read-only, tested on unit 1):** our own Sahara + Firehose over WebUSB (`src/usb`, `src/edl`), loader option A + B (configured path, or a picked `.mbn` / the stock zip, read with range reads), checks 1–4, GPT read + validation, streaming backup to the companion server (re-hashed on disk).
+  - Acceptance: all 51 partitions read by our code = bkerler `edl rl` hashes (30.5 MB/s); the app's backup flow saved 13 files / 2.2 GB in 80 s, each = edl (oem differed only because Android had rewritten it; a fresh edl read matched).
+  - A tampered loader needs the typed confirmation, a wrong-key loader is refused (tests/p1.test.ts); the real 1.3 GB stock zip yields the known-good loader with < 8 MB read.
+  - Found on the device: the programmer blocks while it has output pending, so the pipe keeps an IN transfer open before every write; `<power value="edl"/>` is not supported, so a programmer left over from an earlier session is reset and the person enters EDL again (`edl-stale` card).
+  - The browser needs one chooser pick per EDL entry: 05c6:9008 has no USB serial, so Chrome forgets the permission on re-enumeration. The desktop app (node-usb) doesn't have this.
+- **Next: P2** (sparse expansion + streaming hashes), then **P3** (write + readback). Until P3 the flash step is locked on a real device.
 
 Our own browser tool (Chromium, WebUSB) that:
 1. flashes or updates a Lenovo ThinkSmart View (CD-18781Y) to the **latest LineageOS 24 build from druby-luke** (clean install or keep data), and

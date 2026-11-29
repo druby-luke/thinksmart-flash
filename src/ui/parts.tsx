@@ -1,5 +1,8 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { DEVICE } from '../core/device-profile.ts';
+import { checkLoader } from '../core/loader-checks.ts';
 import type { Task } from '../flows/context.ts';
+import type { FlashSession, SessionState } from '../flows/session.ts';
 import { bytes, eta, pct, rate } from './format.ts';
 import { CheckCircle, EdlIllustration, FailCircle, SkipCircle } from './icons.tsx';
 
@@ -99,7 +102,7 @@ export function ScreenHeader({ title, sub, right }: { title: string; sub?: React
   );
 }
 
-export function EnterEdlCard({ slow }: { slow: boolean }) {
+export function EnterEdlCard({ slow, onChoose }: { slow: boolean; onChoose?: () => void }) {
   return (
     <section aria-labelledby="man" className="card card-warn row" style={{ gap: 24 }}>
       <EdlIllustration />
@@ -112,6 +115,12 @@ export function EnterEdlCard({ slow }: { slow: boolean }) {
           <li>Release after about 5 seconds. The screen stays black; that is correct.</li>
         </ol>
         <div aria-live="polite" className="row" style={{ gap: 10, fontWeight: 600 }}><span className="spin" aria-hidden="true" />Looking for the EDL device (05c6:9008)…</div>
+        {onChoose && (
+          <div className="row" style={{ gap: 10 }}>
+            <button type="button" className="btn btn-primary" onClick={onChoose}>Choose the device</button>
+            <span className="small muted">Once the screen is black, pick <strong>QUSB__BULK</strong> in the browser's list. The browser asks again each time the device enters EDL.</span>
+          </div>
+        )}
         {slow ? (
           <div role="status" style={{ background: 'var(--surface)', borderRadius: 10, padding: '10px 12px' }}>
             <strong>Still nothing after 20 s.</strong>
@@ -142,5 +151,45 @@ export function UsbDebuggingCard() {
       </ol>
       <div className="row" style={{ gap: 10, fontWeight: 600 }}><span className="spin" aria-hidden="true" />Waiting for the device to allow this computer…</div>
     </section>
+  );
+}
+
+/** Check 4 of PLAN.md §10: one line that says which loader will be used and whether it passed. */
+export function LoaderLine({ s, session }: { s: SessionState; session: FlashSession }) {
+  const input = useRef<HTMLInputElement>(null);
+  const l = s.loader;
+  const verdict = l ? checkLoader(l, DEVICE.pkHash) : null;
+  const from = l?.source === 'configured-path' ? 'configured path' : l?.source === 'stock-zip' ? 'from the stock zip' : l?.source === 'dropped-file' ? 'picked file' : 'simulated';
+  const pick = (
+    <>
+      <input ref={input} type="file" accept=".mbn,.zip,.elf,application/zip" className="sr-only" tabIndex={-1} aria-hidden="true"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) void session.useLoaderFile(f, f.name); e.target.value = ''; }} />
+      <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }} onClick={() => input.current?.click()}>
+        {l ? 'Use another file…' : 'Choose the stock zip or .mbn…'}
+      </button>
+      {l && l.source !== 'configured-path' && l.source !== 'simulated' && (
+        <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }} onClick={() => session.resetLoader()}>Back to the configured one</button>
+      )}
+    </>
+  );
+  return (
+    <div className="row small" style={{ gap: 10 }}>
+      <span className="muted">Loader</span>
+      {!l && <span className="status-bad">None found. Choose <span className="mono">CD-18781Y.*.zip</span> (Lenovo stock package) or <span className="mono">{'prog_emmc_firehose_8953_ddr.mbn'}</span>.</span>}
+      {l && verdict && (
+        verdict.ok ? (
+          <span>
+            <span className={verdict.knownGood ? 'status-ok' : ''} style={verdict.knownGood ? undefined : { color: 'var(--warn)', fontWeight: 600 }}>
+              Lenovo-signed · matches this model · {verdict.knownGood ? 'known-good ✓' : 'not tested with the tool'}
+            </span>
+            <span className="mono tiny muted" style={{ marginLeft: 8 }}>{l.sha256.slice(0, 8)}… · {from}</span>
+          </span>
+        ) : (
+          <span className="status-bad">{verdict.note} <span className="mono tiny">{l.fileName}</span></span>
+        )
+      )}
+      {pick}
+      {s.loaderError && <span className="status-bad" role="alert">{s.loaderError}</span>}
+    </div>
   );
 }

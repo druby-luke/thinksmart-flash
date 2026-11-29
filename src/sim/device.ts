@@ -19,7 +19,7 @@ const READ_BPS = 38 * MB;
 const TICK_MS = 250;
 
 const BACKUP_SIZES: Record<string, number> = {
-  gpt: 34 * 512 * 2, persist: 32 * MB, modemst1: 1.5 * MB, modemst2: 1.5 * MB, fsg: 1.5 * MB, fsc: 1024,
+  gpt: 15 * 512, 'gpt-backup': 14 * 512, persist: 32 * MB, modemst1: 1.5 * MB, modemst2: 1.5 * MB, fsg: 1.5 * MB, fsc: 1024,
   devinfo: MB, config: 32 * 1024, oem: WRITABLE.oem.bytes, boot: WRITABLE.boot.bytes,
   vendor: WRITABLE.vendor.bytes, system: WRITABLE.system.bytes,
 };
@@ -46,6 +46,7 @@ function fakeSha(label: string): string {
 
 export class SimGateway implements DeviceGateway {
   readonly kind = 'simulated' as const;
+  readonly canWrite = true;
   mode: SimMode;
   private claimFailedOnce = false;
   private disconnectFired = false;

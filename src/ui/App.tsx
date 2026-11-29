@@ -46,9 +46,11 @@ export function App({ session, sim }: { session: FlashSession; sim: SimControls 
         <span className="pill" aria-live="polite"><span className="pill-dot" style={{ background: dot }} aria-hidden="true" />{s.device.label}</span>
         {set && <span className="pill pill-outline">Target <strong style={{ color: 'var(--text)' }}>{set.build !== null ? `b${set.build}` : set.tag}</strong><span className="mono tiny">{set.commit?.sha}</span></span>}
         {sim && <span className="sim-banner" title={SCENARIOS.find((x) => x.id === sim.scenario)?.label}>Simulated device</span>}
+        {!sim && !session.canWrite && <span className="sim-banner" title="Detect, loader, partition table and backup work on a real device. Writing arrives in P3.">Real device · read-only preview</span>}
         <span className="grow" />
         {s.writing && <span role="status" className="busy-banner"><Warn />Writing to the device – do not unplug</span>}
         {sim && <SimPanel sim={sim} busy={s.busy} />}
+        {!sim && !s.busy && <a className="btn btn-ghost" href="?sim=1">Simulator</a>}
       </header>
 
       <div className="body">

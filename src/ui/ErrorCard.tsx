@@ -3,6 +3,7 @@ import { WRITABLE } from '../core/device-profile.ts';
 import type { FlashSession, UiError } from '../flows/session.ts';
 import type { VerifyRow } from '../flows/verify.ts';
 import { shortHash } from './format.ts';
+import { LoaderLine } from './parts.tsx';
 
 interface Action {
   label: string;
@@ -31,6 +32,10 @@ function copyFor(e: UiError, s: FlashSession, extra: { typed: string; setTyped: 
   switch (e.code) {
     case 'usb-claimed':
       return { tone: 'attention', title: 'Another program is using the device', body: <p>Close other flash tools. On Linux, stop adb with <code className="mono">adb kill-server</code>.</p>, actions: [retry] };
+    case 'edl-stale':
+      return { tone: 'attention', title: 'The device was still in an earlier EDL session', body: <><p>Only a fresh EDL start can show who the device is, so it was restarted. Nothing was written.</p><p className="small muted">Put it in EDL again (unplug power, hold Vol+ and Vol−, plug in), then try again.</p></>, actions: [retry, home] };
+    case 'usb-protocol':
+      return { tone: 'attention', title: 'The USB connection broke off', body: <><p>{e.message}</p><p className="small muted">Nothing was written. Power-cycle the device (unplug power, hold Vol+ and Vol−, plug in) and try again, preferably on another port or cable.</p></>, actions: [retry, home] };
     case 'device-timeout':
       return {
         tone: 'attention', title: e.details.waitingFor === 'adb' ? 'The device didn’t come back over ADB' : 'No device found',
@@ -51,7 +56,7 @@ function copyFor(e: UiError, s: FlashSession, extra: { typed: string; setTyped: 
         actions: [home],
       };
     case 'loader-missing':
-      return { tone: 'attention', title: 'No Firehose loader', body: <p>Put <code className="mono">prog_emmc_firehose_8953_ddr.mbn</code> from the Lenovo stock package at the configured path, or drop the stock zip (coming in P1).</p>, actions: [retry, home] };
+      return { tone: 'attention', title: 'No Firehose loader', body: <><p>The tool needs <code className="mono">prog_emmc_firehose_8953_ddr.mbn</code> from the Lenovo stock package <code className="mono">CD-18781Y.200628.084.zip</code>. Choose the zip itself (only the loader is read from it) or the .mbn, then try again.</p><LoaderLine s={s.getSnapshot()} session={s} /></>, actions: [retry, home] };
     case 'loader-wrong-device':
       return { tone: 'stop', title: 'Loader doesn’t fit this device', body: <p>Its signing certificate isn’t Lenovo’s key for this model. The boot ROM would refuse it. Use the loader from the Lenovo stock package.</p>, actions: [home] };
     case 'loader-unknown':

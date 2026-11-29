@@ -15,7 +15,7 @@ export async function findBackup(ctx: FlowContext, sahara: SaharaInfo): Promise<
 
 /**
  * Reads every backup partition (unit-only ones included) and saves it with its hash.
- * P0: the simulator returns sizes and hashes; P1 streams the bytes to disk and re-hashes the saved file.
+ * Real devices stream the bytes to the host, which re-hashes the saved file; the simulator only reports sizes and hashes.
  */
 export async function makeBackup(ctx: FlowContext, edl: EdlSession, sahara: SaharaInfo, label: string): Promise<BackupSummary> {
   const writer = await ctx.host.createBackup(sahara.serial, label);
@@ -26,8 +26,12 @@ export async function makeBackup(ctx: FlowContext, edl: EdlSession, sahara: Saha
   for (const [i, p] of BACKUP_PARTITIONS.entries()) {
     const t = trackers[i]!;
     t.start('Reading…');
-    const r = await edl.readForBackup(p, (pr) => t.progress(pr.bytesDone, pr.bytesTotal), ctx.signal);
-    await writer.addFile(`${p}.img`, r.bytes, r.sha256);
+    const name = `${p}.img`;
+    const sink = writer.openFile?.(name);
+    const r = await edl.readForBackup(p, (pr) => t.progress(pr.bytesDone, pr.bytesTotal), ctx.signal, sink ? (c) => sink.write(c) : undefined);
+    if (sink) await sink.close(r.bytes, r.sha256);
+    else await writer.addFile(name, r.bytes, r.sha256);
+    log(ctx, `backup ${name} ${r.bytes} B sha256 ${r.sha256.slice(0, 16)}…`);
     t.done('Saved and verified');
   }
   const summary = await writer.finish();

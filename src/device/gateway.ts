@@ -48,8 +48,11 @@ export interface EdlSession {
   write(partition: WritablePartition, source: WriteSource, onProgress: OnProgress, signal?: AbortSignal): Promise<void>;
   /** Reads the first `bytes` of a partition and returns their sha256. */
   readHash(partition: string, bytes: number, onProgress: OnProgress, signal?: AbortSignal): Promise<string>;
-  /** Reads a whole partition for a backup; returns its size and sha256. */
-  readForBackup(partition: string, onProgress: OnProgress, signal?: AbortSignal): Promise<{ bytes: number; sha256: string }>;
+  /**
+   * Reads a whole partition (or 'gpt' / 'gpt-backup') for a backup; returns its size and sha256.
+   * With a sink, the bytes are handed over in order (awaited, so a slow disk slows the read).
+   */
+  readForBackup(partition: string, onProgress: OnProgress, signal?: AbortSignal, sink?: (chunk: Uint8Array) => void | Promise<void>): Promise<{ bytes: number; sha256: string }>;
   reset(): Promise<void>;
 }
 
@@ -57,6 +60,15 @@ export type Session = AdbSession | FastbootSession | EdlSession;
 
 export interface DeviceGateway {
   readonly kind: 'simulated' | 'usb';
+  /** False while the real transport is read-only (P1/P2): the flash step stays locked. */
+  readonly canWrite: boolean;
+  /**
+   * Browser only: opens the WebUSB chooser. Must run inside a click handler. Devices without a USB
+   * serial (EDL) lose their permission when they re-enumerate, so each new EDL entry needs one pick.
+   */
+  requestPermission?(): Promise<boolean>;
+  /** True while waitFor() is waiting for a device it may not see without a new permission. */
+  readonly needsPermission?: boolean;
   /** Asks the user to pick a device (WebUSB chooser) or returns the one that is already there. */
   connect(): Promise<Session>;
   /** Waits for the device to show up in a mode (after a reboot / re-enumeration). */

@@ -5,7 +5,9 @@
 import type { Clock } from '../core/clock.ts';
 import { asFlashError, FlashError, type DeviceSafety, type FlashErrorCode } from '../core/errors.ts';
 import { planWrites } from '../core/plan.ts';
-import type { AndroidInfo, ImageSet, InstallMode, SaharaInfo, WritePlanItem } from '../core/types.ts';
+import { loaderFromFile } from '../core/loader-file.ts';
+import type { AndroidInfo, ImageSet, InstallMode, LoaderInfo, SaharaInfo, WritePlanItem } from '../core/types.ts';
+import { fileAccess } from '../core/zip.ts';
 import type { DeviceGateway, EdlSession, AdbSession } from '../device/gateway.ts';
 import type { BackupSummary, Host, ImageVerifier } from '../host/host.ts';
 import { findBackup, makeBackup } from './backup.ts';
@@ -53,6 +55,11 @@ export interface SessionState {
   bootSeconds: number | null;
   setupResults: SetupItemResult[] | null;
   reportPath: string | null;
+  /** The Firehose programmer that will be used (configured path or a picked file). */
+  loader: LoaderInfo | null;
+  loaderError: string | null;
+  /** Real USB: waiting for a device the browser needs a new permission for (EDL has no USB serial). */
+  usbPermissionNeeded: boolean;
 }
 
 export interface SessionDeps {
@@ -71,6 +78,7 @@ export function initialState(): SessionState {
     device: { label: 'No device connected', tone: 'none' }, tasks: emptyTasks(), steps: pendingSteps(),
     attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null,
     androidAfter: null, backup: null, plan: null, verifyRows: null, bootSeconds: null, setupResults: null, reportPath: null,
+    usbPermissionNeeded: false, loader: null, loaderError: null,
   };
 }
 
@@ -154,6 +162,7 @@ export class FlashSession {
   // ---- actions -------------------------------------------------------------------------------
 
   async loadSets() {
+    this.deps.host.getLoader().then((loader) => this.set({ loader }), () => this.set({ loader: null }));
     try {
       const sets = await this.deps.host.listSets();
       const latest = sets.find((s) => s.verifiedOnTestUnit) ?? sets[0] ?? null;
@@ -161,6 +170,25 @@ export class FlashSession {
     } catch (e) {
       this.set({ setsError: e instanceof Error ? e.message : String(e) });
     }
+  }
+
+  /** Loader option B: the programmer itself or the Lenovo stock zip. Checks run in detect (and on Home against the pinned key). */
+  async useLoaderFile(file: Blob, name: string) {
+    try {
+      const picked = await loaderFromFile(fileAccess(file), name);
+      if (!this.deps.host.setLoaderOverride) throw new Error('This host can’t use a picked loader.');
+      this.deps.host.setLoaderOverride(picked);
+      this.set({ loader: picked.info, loaderError: null });
+      this.log(`loader: ${picked.info.fileName} sha256 ${picked.info.sha256.slice(0, 16)}… (picked)`);
+    } catch (e) {
+      this.set({ loaderError: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  resetLoader() {
+    this.deps.host.setLoaderOverride?.(null);
+    this.set({ loaderError: null });
+    this.deps.host.getLoader().then((loader) => this.set({ loader }), () => this.set({ loader: null }));
   }
 
   selectSet(tag: string) {
@@ -225,7 +253,8 @@ export class FlashSession {
   makeBackup(fullDump: boolean) {
     return this.run('backup', 'backup', async (ctx) => {
       if (!this.edl || !this.state.sahara) throw new Error('Not connected in EDL');
-      const label = `edl-${this.state.androidBefore?.deviceCommit ?? 'unknown'}${fullDump ? '-full' : ''}`;
+      const before = this.state.androidBefore;
+      const label = `edl${before ? `-los${before.lineageVersion.split('.')[0]}-${before.deviceCommit ?? 'unknown'}` : ''}${fullDump ? '-full' : ''}`;
       const b = await makeBackup(ctx, this.edl, this.state.sahara, label);
       this.set({ backup: b });
     });
@@ -314,6 +343,44 @@ export class FlashSession {
     return this.lastAction?.();
   }
 
+  /** A line for the technical log from outside the flows (USB layer). */
+  log(text: string) {
+    this.onEvent({ type: 'log', text });
+  }
+
+  /** Real USB only. Call from a click handler (the browser shows its device chooser). */
+  requestUsb() {
+    return this.deps.gateway.requestPermission?.() ?? Promise.resolve(false);
+  }
+
+  setUsbPermissionNeeded(v: boolean) {
+    this.set({ usbPermissionNeeded: v });
+  }
+
+  get canWrite() {
+    return this.deps.gateway.canWrite;
+  }
+
+  get isSimulated() {
+    return this.deps.gateway.kind === 'simulated';
+  }
+
+  /** Leaves EDL without writing anything: the device reboots into whatever it had. */
+  async restartDevice() {
+    const edl = this.edl;
+    this.edl = null;
+    if (edl) {
+      try {
+        await edl.reset();
+        this.onEvent({ type: 'log', text: 'edl: reset sent, the device restarts' });
+      } catch (e) {
+        this.onEvent({ type: 'log', text: `edl reset: ${e instanceof Error ? e.message : e}` });
+      }
+    }
+    this.set({ device: { label: 'Restarting – no device', tone: 'none' } });
+    this.goHome();
+  }
+
   stop() {
     this.abort.abort();
   }
@@ -337,7 +404,7 @@ export class FlashSession {
     this.abort = new AbortController();
     this.edl = null;
     this.adb = null;
-    const keep = { sets: this.state.sets, selectedTag: this.state.selectedTag, setsError: this.state.setsError, logs: this.state.logs };
+    const keep = { sets: this.state.sets, selectedTag: this.state.selectedTag, setsError: this.state.setsError, logs: this.state.logs, loader: this.state.loader };
     this.state = { ...initialState(), ...keep, mode: this.state.mode, ...patch };
     this.listeners.forEach((l) => l());
   }

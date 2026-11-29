@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseLoader } from '../src/core/loader-parse.ts';
+import { describeLoader } from '../src/core/loader-file.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../src/core/types.ts';
 import type { BackupSummary } from '../src/host/host.ts';
 
@@ -82,18 +82,7 @@ export async function readLoader(path: string): Promise<LoaderInfo | null> {
   } catch {
     return null;
   }
-  const parsed = parseLoader(new Uint8Array(bytes));
-  const root = parsed.certificates.at(-1);
-  return {
-    fileName: path.split('/').pop() ?? path,
-    bytes: bytes.length,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-    rootCertSha256: root ? createHash('sha256').update(root).digest('hex') : '',
-    isArmElf32: parsed.isArmElf32,
-    segments: parsed.segments,
-    certificates: parsed.certificates.length,
-    source: 'configured-path',
-  };
+  return describeLoader(new Uint8Array(bytes), path.split('/').pop() ?? path, 'configured-path');
 }
 
 /**
