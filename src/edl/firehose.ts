@@ -179,6 +179,13 @@ export class Firehose {
         throw new FlashError('usb-protocol', `Firehose refused to write at sector ${start}: ${ready.logs.at(-1) ?? ready.value}`, 'untouched', { acked });
       }
       let sent = 0;
+      // Keep a few transfers in flight: awaiting each 1 MiB payload before sending the next one costs
+      // ~30 % throughput in Chromium. USB delivers transfers on one endpoint in order.
+      const inflight: Promise<void>[] = [];
+      const queue = (p: Promise<void>) => {
+        p.catch(() => undefined); // awaited below; avoid an unhandled-rejection report meanwhile
+        inflight.push(p);
+      };
       while (sent < regionLen) {
         const { value, done } = await pieces.next();
         if (done || !value) throw new FlashError('image-corrupt', `The image ended after ${acked + sent} of ${totalBytes} bytes.`, 'untouched', { acked });
@@ -188,10 +195,12 @@ export class Firehose {
           padded.set(data);
           data = padded;
         }
-        await this.pipe.write(data);
-        await this.pipe.write(new Uint8Array(0));
+        queue(this.pipe.write(data));
+        queue(this.pipe.write(new Uint8Array(0)));
         sent += value.length;
+        while (inflight.length > 6) await inflight.shift();
       }
+      await Promise.all(inflight);
       const end = await this.response(30_000);
       if (end.value !== 'ACK') throw new FlashError('usb-protocol', `Firehose write failed at sector ${start}: ${end.logs.at(-1) ?? 'NAK'}`, 'untouched', { acked });
       acked += regionLen;

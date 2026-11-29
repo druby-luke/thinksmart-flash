@@ -11,7 +11,7 @@
 //   ANDROID_SERIAL=<serial> pnpm exec electron tests/e2e/electron-real.mjs <outDir> [setTag]
 // WRITES TO THE DEVICE (an update: system, vendor, boot). Only on a test unit with a verified backup.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, session } from 'electron';
@@ -137,26 +137,25 @@ async function run() {
   log('wizard complete');
 }
 
+/**
+ * Takes the page's key off the unit again. Electron keeps the USB interface until the whole app has exited
+ * (closing the window isn't enough), and an adb server started before that never sees the device. So this
+ * runs as a detached shell that waits for this process to end; it writes its result to key-cleanup.txt.
+ */
 function removeKey() {
   if (!keyLine) return;
   const k = keyLine.split(' ')[0];
   keyLine = null;
-  try {
-    // The page may still hold the ADB interface for a moment after the window closes; an adb server that
-    // starts during that moment never looks at the device again, so start it fresh afterwards.
-    execFileSync('sleep', ['3']);
-    execFileSync('adb', ['kill-server']);
-    execFileSync('adb', ['start-server']);
-    execFileSync('timeout', ['120', 'adb', '-s', serial, 'wait-for-device']);
-    // After a flash the unit may still be booting; adbd as root is needed for /data/misc/adb.
-    adb('root');
-    execFileSync('sleep', ['3']);
-    execFileSync('timeout', ['60', 'adb', '-s', serial, 'wait-for-device']);
-    adb('shell', `grep -vF '${k}' /data/misc/adb/adb_keys > /data/local/tmp/k && cat /data/local/tmp/k > /data/misc/adb/adb_keys && rm /data/local/tmp/k`);
-    log('page key removed from adb_keys');
-  } catch (e) {
-    log(`could not remove the page key (remove "ThinkSmart Flash@localhost" from /data/misc/adb/adb_keys): ${e.message}`);
-  }
+  const result = join(out, 'key-cleanup.txt');
+  const script = [
+    `while kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; sleep 2`,
+    'adb kill-server; adb start-server',
+    `timeout 300 adb -s ${serial} wait-for-device && adb -s ${serial} root && sleep 3 && timeout 60 adb -s ${serial} wait-for-device`,
+    `adb -s ${serial} shell "grep -vF '${k}' /data/misc/adb/adb_keys > /data/local/tmp/k && cat /data/local/tmp/k > /data/misc/adb/adb_keys && rm /data/local/tmp/k"`,
+    `if adb -s ${serial} shell "grep -qF '${k}' /data/misc/adb/adb_keys"; then echo "STILL THERE: remove 'ThinkSmart Flash@localhost' from /data/misc/adb/adb_keys" > '${result}'; else echo "page key removed" > '${result}'; fi`,
+  ].join('\n');
+  spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
+  log(`key cleanup runs after exit; result in ${result}`);
 }
 process.on('SIGTERM', () => { log('SIGTERM'); win?.destroy(); removeKey(); app.exit(2); });
 
