@@ -35,6 +35,8 @@ export interface WriteSource {
   bytes: number;
   /** sha256 of those bytes. */
   sha256: string;
+  /** The bytes themselves (expanded if sparse). Real devices need it; the simulator doesn't. */
+  open?: () => Promise<AsyncIterable<Uint8Array>>;
 }
 
 export interface EdlSession {

@@ -11,7 +11,10 @@
 - **P2 done:** streaming sparse expansion (`src/image/sparse.ts`: RAW, FILL, DONT_CARE → zeros, CRC chunk; headers may straddle input pieces) and streaming hashes in the page (`src/image/stream.ts`, noble sha256 at 170–220 MB/s); the companion server streams image files (Range supported); the flash step's image check now hashes in the page (`StreamingVerifier`).
   - Acceptance: all 6 wipe images in `flash/*-clean` (incl. 2 × 4 GB userdata) reproduce EXPANDED.tsv; our expansion = `simg2img` byte for byte; `tools/verify-set.ts` checks a whole set through the page's code path (build37 + build15-clean all ✓).
   - Hashing stays on the main thread for now: at 200 MB/s it costs ~16 % of a core while writing at 34 MB/s. A worker is an option if the UI stutters.
-- **Next: P3** (write + streaming readback verify). Until then the flash step is locked on a real device.
+- **P3 done (update path on unit 1):** `<program>` in 64 MiB regions, 1 MiB payloads each followed by a ZLP, last sector zero-padded; guards before the first byte (WRITABLE only, pinned LBA = live GPT, size fits); the bytes sent are hashed on the way; readback = only the written length.
+  - Acceptance: build36 written over build37 and build37 back, both **VERIFY OK** with the SHA256SUMS / flash-summary hashes, 118–119 s for check + write + verify (writes ~29 MB/s, edl 34); both booted in ~42 s with data, Kiosk Satellite and settings kept. The sparse path: cache-wipe.img (build15-clean) written to cache, readback = EXPANDED.tsv, Android mounts it.
+  - Not done on hardware: a full clean install (wipes userdata, then USB debugging has to be turned on by hand at the unit). The code path is the same as the cache test.
+- **Next: P4** (fastboot + ADB: software EDL entry from LineageOS 24, boot wait, then setup). Until then the person enters EDL with the buttons and checks the boot by eye.
 
 Our own browser tool (Chromium, WebUSB) that:
 1. flashes or updates a Lenovo ThinkSmart View (CD-18781Y) to the **latest LineageOS 24 build from druby-luke** (clean install or keep data), and

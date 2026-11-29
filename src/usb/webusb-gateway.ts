@@ -22,7 +22,7 @@ export interface UsbGatewayOptions {
 
 export class UsbGateway implements DeviceGateway {
   readonly kind = 'usb' as const;
-  readonly canWrite = false;
+  readonly canWrite = true;
   needsPermission = false;
   private readonly disconnectListeners = new Set<() => void>();
   private current: USBDevice | null = null;

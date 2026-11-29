@@ -1,6 +1,6 @@
 // Firehose: the XML protocol of the Qualcomm programmer that runs in RAM after Sahara.
-// P1 is read-only: configure, read, nop, power reset. There is deliberately no program/erase/patch here;
-// P3 adds `program` for the partitions in WRITABLE only.
+// configure, read, program, nop, power reset. There is deliberately no erase/patch/GPT command here,
+// and `program` is only reachable through RealEdlSession.write, which allows the WRITABLE partitions only.
 
 import { FlashError } from '../core/errors.ts';
 import type { BulkPipe } from '../usb/pipe.ts';
@@ -148,6 +148,56 @@ export class Firehose {
     }
   }
 
+  /**
+   * Writes `totalBytes` from `src` starting at `startSector`. The data goes out in payloads of
+   * MaxPayloadSizeToTarget, each followed by a zero-length packet (as bkerler/edl does), one <program>
+   * per region of `regionBytes`, so a stop is honoured between regions. The last sector is zero-padded.
+   * `onProgress` gets the bytes the device has acknowledged.
+   */
+  async program(
+    startSector: number,
+    totalBytes: number,
+    src: AsyncIterable<Uint8Array>,
+    opts: { onProgress?: (acked: number) => void; signal?: AbortSignal; regionBytes?: number; sectorBytes?: number } = {},
+  ): Promise<void> {
+    const sectorBytes = opts.sectorBytes ?? 512;
+    const payload = this.config.maxPayloadToTarget;
+    const region = Math.max(payload, Math.floor((opts.regionBytes ?? 64 << 20) / payload) * payload);
+    const pieces = exactPieces(src, payload);
+    let acked = 0;
+    while (acked < totalBytes) {
+      opts.signal?.throwIfAborted();
+      const regionLen = Math.min(region, totalBytes - acked);
+      const sectors = Math.ceil(regionLen / sectorBytes);
+      const start = startSector + acked / sectorBytes;
+      await this.pipe.write(xml(
+        `<program SECTOR_SIZE_IN_BYTES="${sectorBytes}" num_partition_sectors="${sectors}" physical_partition_number="0" start_sector="${start}" />`,
+      ));
+      const ready = await this.response();
+      if (ready.value !== 'ACK' || ready.attrs.rawmode !== 'true') {
+        throw new FlashError('usb-protocol', `Firehose refused to write at sector ${start}: ${ready.logs.at(-1) ?? ready.value}`, 'untouched', { acked });
+      }
+      let sent = 0;
+      while (sent < regionLen) {
+        const { value, done } = await pieces.next();
+        if (done || !value) throw new FlashError('image-corrupt', `The image ended after ${acked + sent} of ${totalBytes} bytes.`, 'untouched', { acked });
+        let data = value;
+        if (data.length % sectorBytes) {
+          const padded = new Uint8Array(Math.ceil(data.length / sectorBytes) * sectorBytes);
+          padded.set(data);
+          data = padded;
+        }
+        await this.pipe.write(data);
+        await this.pipe.write(new Uint8Array(0));
+        sent += value.length;
+      }
+      const end = await this.response(30_000);
+      if (end.value !== 'ACK') throw new FlashError('usb-protocol', `Firehose write failed at sector ${start}: ${end.logs.at(-1) ?? 'NAK'}`, 'untouched', { acked });
+      acked += regionLen;
+      opts.onProgress?.(acked);
+    }
+  }
+
   async readBytes(startSector: number, sectors: number, sectorBytes = 512): Promise<Uint8Array> {
     const parts: Uint8Array[] = [];
     await this.read(startSector, sectors, (c) => { parts.push(c.slice()); }, { sectorBytes });
@@ -159,4 +209,25 @@ export class Firehose {
     await this.pipe.write(xml('<power value="reset" />'));
     await this.response(3000).catch(() => undefined);
   }
+}
+
+/** Re-cuts a byte stream into pieces of exactly `size` bytes (the last may be shorter). Always copies. */
+async function* exactPieces(src: AsyncIterable<Uint8Array>, size: number): AsyncGenerator<Uint8Array> {
+  let buf = new Uint8Array(size);
+  let fill = 0;
+  for await (const c of src) {
+    let o = 0;
+    while (o < c.length) {
+      const n = Math.min(size - fill, c.length - o);
+      buf.set(c.subarray(o, o + n), fill);
+      fill += n;
+      o += n;
+      if (fill === size) {
+        yield buf;
+        buf = new Uint8Array(size);
+        fill = 0;
+      }
+    }
+  }
+  if (fill) yield buf.subarray(0, fill);
 }

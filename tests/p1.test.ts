@@ -225,9 +225,30 @@ class FakeEdl implements BulkPipe {
   private pendingExec = 0;
   private nextOffset = 0;
 
+  /** Raw program data still expected, and where it goes. */
+  private programLeft = 0;
+  private programAt = 0;
+  readonly writes: number[] = [];
+  zlps = 0;
+
   async write(d: Uint8Array) {
+    if (this.mode === 'firehose' && d.length === 0) { this.zlps++; return; }
+    if (this.mode === 'firehose' && this.programLeft > 0) {
+      this.writes.push(d.length);
+      this.disk.set(d.subarray(0, Math.min(d.length, this.disk.length - this.programAt)), this.programAt);
+      this.programAt += d.length;
+      this.programLeft -= d.length;
+      if (this.programLeft === 0) this.xml('<response value="ACK" rawmode="false" />');
+      return;
+    }
     if (this.mode === 'firehose') {
       const t = new TextDecoder().decode(d);
+      if (t.includes('<program')) {
+        const n = Number(/num_partition_sectors="(\d+)"/.exec(t)![1]); const s = Number(/start_sector="(\d+)"/.exec(t)![1]);
+        this.programLeft = n * 512; this.programAt = s * 512;
+        this.xml('<response value="ACK" rawmode="true" />');
+        return;
+      }
       if (t.includes('<configure')) { this.xml('<log value="hello from fake" />'); this.xml('<response value="ACK" MaxPayloadSizeToTargetInBytes="1048576" MaxPayloadSizeFromTargetInBytes="4096" />'); }
       else if (t.includes('<read')) {
         const n = Number(/num_partition_sectors="(\d+)"/.exec(t)![1]); const s = Number(/start_sector="(\d+)"/.exec(t)![1]);
@@ -307,5 +328,22 @@ describe('Sahara + Firehose (scripted device)', () => {
     const got = await fh.readBytes(3, 5);
     expect(got).toEqual(dev.disk.slice(3 * 512, 8 * 512));
     expect(await fh.ping()).toBe(true);
+  });
+
+  it('programs in payload-sized writes with a ZLP after each, padding the last sector', async () => {
+    const dev = new FakeEdl(1);
+    (dev as unknown as { mode: string }).mode = 'firehose';
+    const fh = new Firehose(dev);
+    await fh.configure();
+    fh.config.maxPayloadToTarget = 4096; // small, so a few payloads and regions happen
+    const data = new Uint8Array(3 * 4096 + 1000).map((_, i) => (i * 31 + 5) & 0xff);
+    async function* src() { for (let o = 0; o < data.length; o += 777) yield data.subarray(o, o + 777); }
+    const acked: number[] = [];
+    await fh.program(4, data.length, src(), { regionBytes: 8192, onProgress: (n) => acked.push(n) });
+    expect(dev.disk.slice(4 * 512, 4 * 512 + data.length)).toEqual(data);
+    expect(dev.disk.slice(4 * 512 + data.length, 4 * 512 + 13 * 1024)).toEqual(new Uint8Array(13 * 1024 - data.length)); // padded with zeros up to the sector
+    expect(dev.writes).toEqual([4096, 4096, 4096, 1024]);
+    expect(dev.zlps).toBe(4);
+    expect(acked).toEqual([8192, data.length]);
   });
 });

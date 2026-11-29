@@ -1,7 +1,7 @@
 // The real EdlSession (P1: read-only). Implements src/device/gateway.ts on top of Sahara + Firehose.
 
 import { sha256 } from '@noble/hashes/sha2.js';
-import { DEVICE, type WritablePartition } from '../core/device-profile.ts';
+import { DEVICE, WRITABLE, type WritablePartition } from '../core/device-profile.ts';
 import { FlashError } from '../core/errors.ts';
 import type { GptEntry, LoaderInfo, SaharaInfo, StorageInfo } from '../core/types.ts';
 import type { EdlSession, OnProgress, WriteSource } from '../device/gateway.ts';
@@ -152,8 +152,48 @@ export class RealEdlSession implements EdlSession {
     return { bytes, sha256: hex(h.digest()) };
   }
 
-  async write(partition: WritablePartition, _source: WriteSource, _onProgress: OnProgress): Promise<void> {
-    throw new FlashError('internal', `Writing (${partition}) arrives in P3; this build is read-only.`, 'untouched');
+  /**
+   * Writes one of the WRITABLE partitions. Guards, all before the first byte:
+   *  - the partition is in the pinned table (types + runtime), at its pinned LBA, and the live GPT agrees;
+   *  - the data fits the partition.
+   * While writing, the bytes sent are hashed; a mismatch with the expected hash is reported after the
+   * write (the readback verify is the real check).
+   */
+  async write(partition: WritablePartition, source: WriteSource, onProgress: OnProgress, signal?: AbortSignal): Promise<void> {
+    this.requireFirehose();
+    const spec = WRITABLE[partition];
+    if (!spec) throw new FlashError('internal', `${partition} is not a writable partition.`, 'untouched');
+    const live = await this.entry(spec.name);
+    if (live.firstLba !== spec.firstLba || live.sectors * 512 !== spec.bytes) {
+      throw new FlashError('gpt-mismatch', `${partition} is not where the stock layout has it; nothing was written.`, 'untouched', { live, spec });
+    }
+    if (source.bytes > spec.bytes) throw new FlashError('image-set-invalid', `${source.name} (${source.bytes} B) is larger than ${partition} (${spec.bytes} B).`, 'untouched');
+    if (!source.open) throw new FlashError('internal', `No data for ${source.name}.`, 'untouched');
+    const h = sha256.create();
+    let hashed = 0;
+    const data = await source.open();
+    async function* hashing() {
+      for await (const c of data) {
+        h.update(c);
+        hashed += c.length;
+        yield c;
+      }
+    }
+    this.log(`program ${partition} @${spec.firstLba} ${source.bytes} B`);
+    let acked = 0;
+    try {
+      await this.firehose.program(spec.firstLba, source.bytes, hashing(), {
+        signal,
+        onProgress: (n) => { acked = n; onProgress({ bytesDone: n, bytesTotal: source.bytes }); },
+      });
+    } catch (e) {
+      const f = e instanceof FlashError ? e : new FlashError('usb-protocol', e instanceof Error ? e.message : String(e), 'partial-write');
+      throw new FlashError(f.code, f.message, acked > 0 ? 'partial-write' : f.safety, { ...f.details, fraction: acked / source.bytes });
+    }
+    const got = hex(h.digest());
+    if (hashed !== source.bytes || got !== source.sha256) {
+      throw new FlashError('readback-mismatch', `The bytes sent for ${partition} don’t match the expected hash.`, 'written-unverified', { partition, expected: source.sha256, got, bytes: hashed });
+    }
   }
 
   async reset(): Promise<void> {

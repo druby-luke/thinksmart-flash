@@ -269,7 +269,7 @@ export class FlashSession {
       const plan = planWrites(set, this.state.mode);
       this.set({ plan });
       await checkImages(ctx, set, plan);
-      await writePlan(ctx, this.edl, plan);
+      await writePlan(ctx, this.edl, plan, set);
     }).then(() => {
       if (!this.state.error) return this.verify();
     });
@@ -286,8 +286,9 @@ export class FlashSession {
   /** After a readback mismatch: write only the bad partitions again, then verify everything. */
   rewrite(partitions: string[]) {
     return this.run('flash', 'flash', async (ctx) => {
-      if (!this.edl || !this.state.plan) throw new Error('Nothing to rewrite');
-      await writePlan(ctx, this.edl, this.state.plan.filter((p) => partitions.includes(p.partition)));
+      const set = this.selectedSet();
+      if (!this.edl || !this.state.plan || !set) throw new Error('Nothing to rewrite');
+      await writePlan(ctx, this.edl, this.state.plan.filter((p) => partitions.includes(p.partition)), set);
     }).then(() => {
       if (!this.state.error) return this.verify();
     });

@@ -2,7 +2,9 @@
 // the same UsbGateway / RealEdlSession / BrowserHost code the page uses, with node-usb's WebUSB instead of
 // navigator.usb (headless Chrome can't click through the WebUSB chooser). Needs `pnpm dev` running.
 //
-//   pnpm exec tsx tools/real-flow.ts [--backup] [--compare <legacy backup dir with SHA256SUMS.rl>] [--restart]
+//   pnpm exec tsx tools/real-flow.ts [--backup] [--compare <legacy backup dir with SHA256SUMS.rl>]
+//                                    [--flash <tag> [--clean]] [--restart]
+// --flash runs the app's flash step (backup gate, image check, write, readback verify) with the named set.
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,11 +12,14 @@ import { parseArgs } from 'node:util';
 import { WebUSB } from 'usb';
 import { realClock } from '../src/core/clock.ts';
 import { FlashSession } from '../src/flows/session.ts';
-import { BrowserHost } from '../src/host/host.ts';
+import { BrowserHost, StreamingVerifier } from '../src/host/host.ts';
 import { UsbGateway } from '../src/usb/webusb-gateway.ts';
 
 const { values: a } = parseArgs({
-  options: { backup: { type: 'boolean', default: false }, compare: { type: 'string' }, restart: { type: 'boolean', default: false } },
+  options: {
+    backup: { type: 'boolean', default: false }, compare: { type: 'string' }, restart: { type: 'boolean', default: false },
+    flash: { type: 'string' }, clean: { type: 'boolean', default: false },
+  },
 });
 
 const base = process.env.FLASH_URL ?? 'http://localhost:8787';
@@ -31,7 +36,7 @@ const gateway = new UsbGateway({
   loaderBytes: (info) => host.getLoaderBytes(info),
   log: (t) => session?.log(t),
 });
-session = new FlashSession({ gateway, host, verifier: { verify: () => Promise.reject(new Error('P2')) }, clock: realClock });
+session = new FlashSession({ gateway, host, verifier: new StreamingVerifier(host), clock: realClock });
 
 let shownLogs = 0;
 const seen = new Map<string, string>();
@@ -39,7 +44,7 @@ session.subscribe(() => {
   const s = session.getSnapshot();
   for (const l of s.logs.slice(shownLogs)) if (!/Finished sector/.test(l)) console.log(`${ts()} │ ${l}`);
   shownLogs = s.logs.length;
-  for (const t of [...s.tasks.detect, ...s.tasks.backup]) {
+  for (const t of [...s.tasks.detect, ...s.tasks.backup, ...s.tasks.flash, ...s.tasks.verify]) {
     const line = `${t.status} ${t.detail ?? ''}`;
     if (t.status !== 'active' && seen.get(t.id) !== line) {
       seen.set(t.id, line);
@@ -56,7 +61,12 @@ const fail = (where: string) => {
 };
 
 await session.loadSets();
-await session.start('update');
+if (a.flash) {
+  const tag = session.getSnapshot().sets.find((x) => x.tag === a.flash || x.tag === `flash-images-${a.flash}`)?.tag;
+  if (!tag) throw new Error(`no image set ${a.flash}`);
+  session.selectSet(tag);
+}
+await session.start(a.clean ? 'clean' : 'update');
 fail('detect');
 const s = session.getSnapshot();
 console.log(`${ts()} detect ok: serial ${s.sahara?.serial}; existing backup: ${s.backup?.dir ?? 'none'}`);
@@ -82,6 +92,17 @@ if (a.backup) {
     }
     if (bad) process.exit(1);
   }
+}
+
+if (a.flash) {
+  if (!session.getSnapshot().backup) throw new Error('no verified backup of this unit: refusing to flash');
+  session.useExistingBackup();
+  const w0 = performance.now();
+  await session.flash();
+  fail('flash/verify');
+  const st = session.getSnapshot();
+  console.log(`${ts()} flash + verify of ${st.selectedTag} (${st.mode}) took ${((performance.now() - w0) / 1000).toFixed(0)} s`);
+  for (const r of st.verifyRows ?? []) console.log(`         ${JSON.stringify(r)}`);
 }
 
 if (a.restart) {

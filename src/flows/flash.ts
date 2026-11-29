@@ -2,6 +2,7 @@ import { WRITABLE, type WritablePartition } from '../core/device-profile.ts';
 import { FlashError } from '../core/errors.ts';
 import type { ImageSet, WritePlanItem } from '../core/types.ts';
 import type { EdlSession } from '../device/gateway.ts';
+import { deviceBytes } from '../image/stream.ts';
 import { log, TaskTracker, type FlowContext } from './context.ts';
 
 /** Every image is hashed against its catalog entry before the first write. A mismatch writes nothing. */
@@ -22,7 +23,7 @@ export async function checkImages(ctx: FlowContext, set: ImageSet, plan: WritePl
 }
 
 /** Writes the plan in order (boot last). On a disconnect it reports exactly what is written, partial and untouched. */
-export async function writePlan(ctx: FlowContext, edl: EdlSession, plan: WritePlanItem[]): Promise<void> {
+export async function writePlan(ctx: FlowContext, edl: EdlSession, plan: WritePlanItem[], set: ImageSet): Promise<void> {
   const trackers = new Map<WritablePartition, TaskTracker>();
   for (const item of plan) {
     trackers.set(item.partition, new TaskTracker(ctx, 'flash', `write-${item.partition}`, WRITABLE[item.partition].label, item.file.name));
@@ -35,9 +36,18 @@ export async function writePlan(ctx: FlowContext, edl: EdlSession, plan: WritePl
       t.start('Writing…');
       log(ctx, `program ${item.partition} start ${WRITABLE[item.partition].firstLba} bytes ${item.writtenBytes}`);
       try {
-        await edl.write(item.partition, { name: item.file.name, bytes: item.writtenBytes, sha256: item.expectedSha256 },
+        const open = ctx.host.openImage
+          ? async () => deviceBytes(await ctx.host.openImage!(set, item.file, ctx.signal))
+          : undefined;
+        await edl.write(item.partition, { name: item.file.name, bytes: item.writtenBytes, sha256: item.expectedSha256, open },
           (p) => t.progress(p.bytesDone, p.bytesTotal), ctx.signal);
       } catch (e) {
+        // Refused before the first byte (guards, a missing file): nothing new was written to this partition.
+        if (e instanceof FlashError && e.safety === 'untouched' && !e.details.fraction) {
+          t.fail('Not written');
+          if (written.length === 0) throw e;
+          throw new FlashError(e.code, e.message, 'partial-write', { ...e.details, written, notStarted: plan.slice(plan.indexOf(item)).map((i) => i.partition) });
+        }
         const fraction = e instanceof FlashError && typeof e.details.fraction === 'number' ? e.details.fraction : undefined;
         t.fail(fraction !== undefined ? `Partial (${Math.round(fraction * 100)} %)` : 'Interrupted');
         const notStarted = plan.slice(plan.indexOf(item) + 1).map((i) => i.partition);

@@ -3,10 +3,11 @@
 Flash or update a Lenovo ThinkSmart View (CD-18781Y) to LineageOS 24 from Chromium, then set up
 Kiosk Satellite. Plan: [PLAN.md](PLAN.md) · approved mockups: [design/mockups](design/mockups).
 
-**Status: P1, read-only on a real device.** With a ThinkSmart in EDL, the tool identifies it (Sahara), loads
-the Lenovo programmer, checks the partition table and makes a verified backup, all with its own WebUSB code.
-Writing is P3; until then the flash step is locked on a real device. The whole wizard (including flashing,
-boot and setup) still runs against the **simulated device** at `?sim=1`.
+**Status: P3, flashing works on a real device.** With a ThinkSmart in EDL, the tool identifies it (Sahara),
+loads the Lenovo programmer, checks the partition table, makes a verified backup, checks the image hashes,
+writes (boot last) and reads everything back (VERIFY OK), all with its own WebUSB code. Not yet: entering EDL
+from LineageOS 24 without buttons, the boot check and Kiosk Satellite setup over ADB (P4). The whole wizard
+still runs against the **simulated device** at `?sim=1`.
 
 ## Run
 
@@ -27,11 +28,12 @@ nothing else may hold the device (bkerler edl, QFIL). Open http://localhost:8787
 **QUSB__BULK** in Chrome's device list. EDL devices have no USB serial, so Chrome asks again after every
 new EDL entry.
 
-Hardware tools (read-only, node-usb, same code as the page):
+Hardware tools (node-usb, same code as the page; only `--flash` writes):
 
 ```sh
 pnpm exec tsx tools/edl-probe.ts --parts boot,persist --compare <backup dir with SHA256SUMS.rl> [--reset] [--trace]
 pnpm exec tsx tools/real-flow.ts --backup --compare <backup dir> --restart   # the app's detect + backup flow, needs pnpm dev
+pnpm exec tsx tools/real-flow.ts --flash build37 --restart                   # the app's flash step: image check, write, VERIFY
 pnpm exec tsx tools/verify-set.ts build37    # hash a set the way the page does (incl. sparse expansion), needs pnpm dev
 ```
 
