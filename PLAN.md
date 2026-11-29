@@ -14,7 +14,12 @@
 - **P3 done (update path on unit 1):** `<program>` in 64 MiB regions, 1 MiB payloads each followed by a ZLP, last sector zero-padded; guards before the first byte (WRITABLE only, pinned LBA = live GPT, size fits); the bytes sent are hashed on the way; readback = only the written length.
   - Acceptance: build36 written over build37 and build37 back, both **VERIFY OK** with the SHA256SUMS / flash-summary hashes, 118–119 s for check + write + verify (writes ~29 MB/s, edl 34); both booted in ~42 s with data, Kiosk Satellite and settings kept. The sparse path: cache-wipe.img (build15-clean) written to cache, readback = EXPANDED.tsv, Android mounts it.
   - Not done on hardware: a full clean install (wipes userdata, then USB debugging has to be turned on by hand at the unit). The code path is the same as the cache test.
-- **Next: P4** (fastboot + ADB: software EDL entry from LineageOS 24, boot wait, then setup). Until then the person enters EDL with the buttons and checks the boot by eye.
+- **P4 done:** ADB over WebUSB with Tango (`src/adb`: props, shell with exit codes, reboot), our own minimal fastboot (`src/fastboot`: getvar + `oem reboot-edl` only), the gateway for all three modes (ADB device picked by its USB product name, then `ro.product.device` = thinksmart).
+  - Acceptance: Android → ADB → bootloader → lk2nd → EDL → identify → check → write → VERIFY OK → reset → ADB → `sys.boot_completed` (40 s) → KS / Shizuku / animations checked, **174 s, no buttons**, all through our code (build37 on unit 1; also build36 from fastboot).
+  - Found on hardware: fwupd briefly opens freshly enumerated USB devices (`LIBUSB_ERROR_BUSY` on claim), so claims retry for a few seconds; the Shizuku server needs a moment after its starter returns; `dumpsys device_policy` prints "Device Owner:" even with none (setup would have skipped `dpm set-device-owner`), now checked by KS's admin component; node-usb reports a vanished device as a plain Error, so the Node/Electron adapter turns it into Chrome's `NetworkError`.
+  - Browser specifics not yet tried on hardware: the page uses its own ADB key (IndexedDB), so the unit asks "Allow USB debugging?" once per browser (card shown); the chooser is needed once for ADB and lk2nd (they have serials) and after every EDL entry.
+  - The companion server now answers only to its own Host/Origin (DNS rebinding), as it serves backups, images and the loader.
+- **Next: P5** (APK install over WebUSB, setup profiles + verification, Shizuku).
 
 Our own browser tool (Chromium, WebUSB) that:
 1. flashes or updates a Lenovo ThinkSmart View (CD-18781Y) to the **latest LineageOS 24 build from druby-luke** (clean install or keep data), and

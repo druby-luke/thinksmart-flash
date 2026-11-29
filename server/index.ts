@@ -242,8 +242,22 @@ async function serveStatic(res: ServerResponse, pathname: string) {
 
 const vite = DEV ? await (await import('vite')).createServer({ root: ROOT, server: { middlewareMode: true }, appType: 'spa' }) : null;
 
+/**
+ * Only this machine's own page may talk to the server. Binding to 127.0.0.1 keeps other computers out;
+ * checking Host (and Origin on writes) keeps other websites out, including via DNS rebinding, since the
+ * API hands out backups, image files and the loader.
+ */
+function trusted(req: IncomingMessage): boolean {
+  const ok = new Set([`localhost:${config.port}`, `127.0.0.1:${config.port}`]);
+  if (!ok.has(req.headers.host ?? '')) return false;
+  const origin = req.headers.origin;
+  if (origin && !ok.has(origin.replace(/^https?:\/\//, ''))) return false;
+  return true;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
+  if (!trusted(req)) return send(res, 403, { error: 'forbidden' });
   try {
     if (url.pathname.startsWith('/api/')) {
       if (!(await api(req, res, url))) send(res, 404, { error: 'not found' });

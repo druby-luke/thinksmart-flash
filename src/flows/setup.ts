@@ -34,6 +34,12 @@ export interface SetupItemResult {
 export const SHIZUKU_APK = { name: 'shizuku-v13.6.0.r1086.2650830c-release.apk', bytes: 2571773, sha256: 'pinned-after-first-download' };
 
 /** `pm path` gives …/base.apk; the starter is lib/arm64/libshizuku.so next to it. */
+/**
+ * Exit 0 when Kiosk Satellite is the device owner. `dumpsys device_policy` prints "Device Owner:" even
+ * when there is none, so look for KS's own admin component.
+ */
+export const KS_IS_DEVICE_OWNER = `dumpsys device_policy | grep -q "admin=ComponentInfo{${KS.pkg}/"`;
+
 export function shizukuStartCommand(pmPathOutput: string): string {
   const base = pmPathOutput.trim().replace(/^package:/, '');
   return base.replace(/base\.apk$/, 'lib/arm64/libshizuku.so');
@@ -125,7 +131,7 @@ export async function applySetup(ctx: FlowContext, adb: AdbSession, o: SetupOpti
   }
   if (o.owner) {
     await item('owner', 'Device owner', KS.adminReceiver, async () => {
-      if ((await sh('dumpsys device_policy | grep -m1 "Device Owner"')).exitCode === 0) return 'already device owner';
+      if ((await sh(KS_IS_DEVICE_OWNER)).exitCode === 0) return 'already device owner';
       const r = await sh(`dpm set-device-owner ${P}/${KS.adminReceiver}`);
       if (r.exitCode !== 0) throw new Error(r.stdout);
       return 'set';

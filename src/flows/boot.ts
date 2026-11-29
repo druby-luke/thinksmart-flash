@@ -3,7 +3,7 @@ import { FlashError } from '../core/errors.ts';
 import type { AndroidInfo, InstallMode } from '../core/types.ts';
 import type { AdbSession, EdlSession } from '../device/gateway.ts';
 import { log, TaskTracker, type FlowContext } from './context.ts';
-import { shizukuStartCommand } from './setup.ts';
+import { KS_IS_DEVICE_OWNER, shizukuStartCommand } from './setup.ts';
 
 export interface BootResult {
   adb: AdbSession;
@@ -63,7 +63,7 @@ export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: Inst
   if (expectedCommit && android.deviceCommit && android.deviceCommit !== expectedCommit) {
     t.build.fail(`Running ${android.deviceCommit}, expected ${expectedCommit}`);
   } else {
-    t.build.done(android.deviceCommit ? `ro.tsv.device_commit = ${android.deviceCommit}` : 'This build has no ro.tsv.device_commit yet (matched by fingerprint)');
+    t.build.done(android.deviceCommit ? `ro.tsv.device_commit = ${android.deviceCommit}` : `Build ${android.lineageVersion} · no ro.tsv.device_commit in this build; the readback verified the images`);
   }
 
   if (kept) {
@@ -71,7 +71,7 @@ export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: Inst
       const path = await adb.shell(`pm path ${KIOSK_SATELLITE.pkg}`);
       if (path.exitCode !== 0) return 'not installed';
       const missing = await adb.shell(`dumpsys package ${KIOSK_SATELLITE.pkg} | grep granted=false`);
-      const owner = await adb.shell('dumpsys device_policy | grep -m1 "Device Owner"');
+      const owner = await adb.shell(KS_IS_DEVICE_OWNER);
       const n = missing.stdout.trim() ? missing.stdout.trim().split('\n').length : 0;
       return `still installed${owner.exitCode === 0 ? ' · device owner' : ''} · ${n} permissions missing`;
     }, (d) => d);
@@ -79,7 +79,12 @@ export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: Inst
       const path = await adb.shell(`pm path ${SHIZUKU.pkg}`);
       if (path.exitCode !== 0) return 'not installed';
       const r = await adb.shell(shizukuStartCommand(path.stdout));
-      const pid = await adb.shell('pidof shizuku_server');
+      // The starter forks the server and returns; give it a moment to show up.
+      let pid = await adb.shell('pidof shizuku_server');
+      for (let i = 0; i < 10 && pid.exitCode !== 0; i++) {
+        await ctx.clock.sleep(500, ctx.signal);
+        pid = await adb.shell('pidof shizuku_server');
+      }
       if (r.exitCode !== 0 || pid.exitCode !== 0) throw new FlashError('setup-failed', 'Shizuku did not start.', 'written-verified', { stdout: r.stdout });
       return 'restarted after reboot';
     }, (d) => d);

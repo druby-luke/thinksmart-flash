@@ -4,6 +4,7 @@ import { realClock, ScaledClock } from './core/clock.ts';
 import type { ImageSet } from './core/types.ts';
 import { FlashSession } from './flows/session.ts';
 import { BrowserHost, StreamingVerifier } from './host/host.ts';
+import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import { UsbGateway } from './usb/webusb-gateway.ts';
 import { SimGateway } from './sim/device.ts';
 import { SAMPLE_SETS, SimVerifier, simLoader } from './sim/host.ts';
@@ -46,8 +47,11 @@ function createRealSession(): FlashSession {
   const gateway = new UsbGateway({
     usb: navigator.usb,
     loaderBytes: (info) => host.getLoaderBytes(info),
+    // This browser's own ADB key (IndexedDB). The device asks once to allow it.
+    adbCredentials: new AdbWebCredentialStore('ThinkSmart Flash'),
     log: (text) => session?.log(text),
-    onPermissionNeeded: (v) => session?.setUsbPermissionNeeded(v),
+    onPermissionNeeded: (mode) => session?.setUsbPermissionNeeded(mode),
+    onAdbAuthWaiting: (w) => session?.setAdbAuthWaiting(w),
   });
   session = new FlashSession({ gateway, host, verifier: new StreamingVerifier(host), clock: realClock });
   return session;

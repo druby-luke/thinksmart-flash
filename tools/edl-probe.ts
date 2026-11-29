@@ -10,7 +10,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { WebUSB } from 'usb';
+import { nodeWebUsb } from './node-usb.ts';
 import { DEVICE } from '../src/core/device-profile.ts';
 import { checkLoader } from '../src/core/loader-checks.ts';
 import { checkGpt } from '../src/core/plan.ts';
@@ -33,7 +33,7 @@ const t0 = performance.now();
 const ts = () => `${((performance.now() - t0) / 1000).toFixed(2).padStart(7)}s`;
 const log = (l: string) => console.log(`${ts()} ${l}`);
 
-const webusb = new WebUSB({ allowAllDevices: true });
+const webusb = nodeWebUsb();
 const devices = (await webusb.getDevices()).filter((d) => d.vendorId === DEVICE.usb.edl.vendorId && d.productId === DEVICE.usb.edl.productId);
 if (devices.length !== 1) {
   console.error(`expected exactly one device in EDL (05c6:9008), found ${devices.length}`);

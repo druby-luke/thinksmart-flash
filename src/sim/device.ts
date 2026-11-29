@@ -4,6 +4,7 @@
 
 import type { Clock } from '../core/clock.ts';
 import { DEVICE, KIOSK_SATELLITE, SHIZUKU, WRITABLE, type WritablePartition } from '../core/device-profile.ts';
+import { KS_IS_DEVICE_OWNER } from '../flows/setup.ts';
 import { FlashError } from '../core/errors.ts';
 import type { AndroidInfo, GptEntry, LoaderInfo, SaharaInfo, StorageInfo } from '../core/types.ts';
 import type {
@@ -269,7 +270,7 @@ export class SimGateway implements DeviceGateway {
       return ok('info: shizuku_starter exit with 0');
     }
     if (command === 'pidof shizuku_server') return this.shizukuRunning ? ok('4711') : fail('');
-    if (command === 'dumpsys device_policy | grep -m1 "Device Owner"') return this.deviceOwner ? ok(`Device Owner: admin=ComponentInfo{${this.deviceOwner}/${KIOSK_SATELLITE.adminReceiver}}`) : fail('');
+    if (command === KS_IS_DEVICE_OWNER) return this.deviceOwner === KIOSK_SATELLITE.pkg ? ok('') : fail('');
     if (command === 'locksettings get-disabled') return ok(String(this.lockDisabled));
     if (command === 'dumpsys deviceidle whitelist') return ok([...this.whitelist].map((p) => `user,${p},10123`).join('\n'));
     return fail(`/system/bin/sh: ${command.split(' ')[0]}: inaccessible or not found`, 127);

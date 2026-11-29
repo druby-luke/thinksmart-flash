@@ -19,7 +19,7 @@ export interface Task {
 }
 
 /** Something the person has to do with the device. The UI shows an amber card for it. */
-export type Attention = 'enter-edl' | 'edl-slow' | 'enable-usb-debugging' | null;
+export type Attention = 'enter-edl' | 'edl-slow' | 'enable-usb-debugging' | 'allow-usb-debugging' | null;
 
 export type DeviceTone = 'ok' | 'busy' | 'none';
 

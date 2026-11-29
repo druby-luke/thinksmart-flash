@@ -40,10 +40,18 @@ export async function openBulkPipe(device: USBDevice, opts: PipeOptions = {}): P
     i.alternate.endpoints.some((e) => e.type === 'bulk' && e.direction === 'out'),
   );
   if (!iface) throw new FlashError('usb-protocol', 'The device has no bulk interface.', 'untouched');
-  try {
-    await device.claimInterface(iface.interfaceNumber);
-  } catch (e) {
-    throw new FlashError('usb-claimed', 'Another program is using the device (close edl, QFIL or adb and try again).', 'untouched', { cause: String(e) });
+  // Desktop services (fwupd, ModemManager) briefly open new USB devices to probe them; a freshly
+  // enumerated device can therefore be busy for a moment. Retry for a few seconds before giving up.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await device.claimInterface(iface.interfaceNumber);
+      break;
+    } catch (e) {
+      if (attempt >= 20) {
+        throw new FlashError('usb-claimed', 'Another program is using the device (close edl, QFIL or adb and try again).', 'untouched', { cause: String(e) });
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
   const epIn = iface.alternate.endpoints.find((e) => e.type === 'bulk' && e.direction === 'in')!;
   const epOut = iface.alternate.endpoints.find((e) => e.type === 'bulk' && e.direction === 'out')!;

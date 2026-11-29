@@ -8,7 +8,7 @@ import { planWrites } from '../core/plan.ts';
 import { loaderFromFile } from '../core/loader-file.ts';
 import type { AndroidInfo, ImageSet, InstallMode, LoaderInfo, SaharaInfo, WritePlanItem } from '../core/types.ts';
 import { fileAccess } from '../core/zip.ts';
-import type { DeviceGateway, EdlSession, AdbSession } from '../device/gateway.ts';
+import type { AdbSession, DeviceGateway, DeviceMode, EdlSession } from '../device/gateway.ts';
 import type { BackupSummary, Host, ImageVerifier } from '../host/host.ts';
 import { findBackup, makeBackup } from './backup.ts';
 import { bootAndCheck } from './boot.ts';
@@ -58,8 +58,8 @@ export interface SessionState {
   /** The Firehose programmer that will be used (configured path or a picked file). */
   loader: LoaderInfo | null;
   loaderError: string | null;
-  /** Real USB: waiting for a device the browser needs a new permission for (EDL has no USB serial). */
-  usbPermissionNeeded: boolean;
+  /** Real USB: waiting for a device the browser may need a (new) permission for; the mode to ask for. */
+  usbPermissionNeeded: DeviceMode | null;
 }
 
 export interface SessionDeps {
@@ -78,7 +78,7 @@ export function initialState(): SessionState {
     device: { label: 'No device connected', tone: 'none' }, tasks: emptyTasks(), steps: pendingSteps(),
     attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null,
     androidAfter: null, backup: null, plan: null, verifyRows: null, bootSeconds: null, setupResults: null, reportPath: null,
-    usbPermissionNeeded: false, loader: null, loaderError: null,
+    usbPermissionNeeded: null, loader: null, loaderError: null,
   };
 }
 
@@ -354,8 +354,14 @@ export class FlashSession {
     return this.deps.gateway.requestPermission?.() ?? Promise.resolve(false);
   }
 
-  setUsbPermissionNeeded(v: boolean) {
-    this.set({ usbPermissionNeeded: v });
+  setUsbPermissionNeeded(mode: DeviceMode | null) {
+    this.set({ usbPermissionNeeded: mode });
+  }
+
+  /** The device shows "Allow USB debugging?" (a new browser key). */
+  setAdbAuthWaiting(waiting: boolean) {
+    if (waiting) this.set({ attention: 'allow-usb-debugging' });
+    else if (this.state.attention === 'allow-usb-debugging') this.set({ attention: null });
   }
 
   get canWrite() {

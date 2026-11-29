@@ -193,3 +193,27 @@ export function LoaderLine({ s, session }: { s: SessionState; session: FlashSess
     </div>
   );
 }
+
+const MODE_NAME = { edl: 'QUSB__BULK (EDL)', fastboot: 'the lk2nd fastboot device', adb: 'ThinkView Smart' } as const;
+
+/** The browser can only see a device after a pick in its chooser (EDL: after every new EDL entry). */
+export function UsbPermissionCard({ mode, onChoose }: { mode: 'edl' | 'fastboot' | 'adb'; onChoose: () => void }) {
+  return (
+    <section className="card card-warn row" style={{ gap: 16 }} aria-live="polite">
+      <div style={{ flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <h2 style={{ color: 'var(--warn)' }}>Allow the browser to use the device</h2>
+        <p className="small">The device switched to {mode === 'edl' ? 'EDL' : mode === 'fastboot' ? 'lk2nd fastboot' : 'Android'}. Pick <strong>{MODE_NAME[mode]}</strong> in the browser’s list.{mode === 'edl' ? ' The browser asks again each time the device enters EDL.' : ' The browser remembers this one.'}</p>
+      </div>
+      <button type="button" className="btn btn-primary" onClick={onChoose}>Choose the device</button>
+    </section>
+  );
+}
+
+export function AllowUsbDebuggingCard() {
+  return (
+    <section className="card card-warn" style={{ display: 'flex', flexDirection: 'column', gap: 6 }} role="status">
+      <h2 style={{ color: 'var(--warn)' }}>Allow USB debugging on the ThinkSmart</h2>
+      <p className="small">The device shows <strong>“Allow USB debugging?”</strong> for this browser. Tick <strong>Always allow from this computer</strong> and tap <strong>Allow</strong>. This is asked once per browser.</p>
+    </section>
+  );
+}

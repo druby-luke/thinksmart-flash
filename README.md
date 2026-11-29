@@ -3,11 +3,12 @@
 Flash or update a Lenovo ThinkSmart View (CD-18781Y) to LineageOS 24 from Chromium, then set up
 Kiosk Satellite. Plan: [PLAN.md](PLAN.md) · approved mockups: [design/mockups](design/mockups).
 
-**Status: P3, flashing works on a real device.** With a ThinkSmart in EDL, the tool identifies it (Sahara),
-loads the Lenovo programmer, checks the partition table, makes a verified backup, checks the image hashes,
-writes (boot last) and reads everything back (VERIFY OK), all with its own WebUSB code. Not yet: entering EDL
-from LineageOS 24 without buttons, the boot check and Kiosk Satellite setup over ADB (P4). The whole wizard
-still runs against the **simulated device** at `?sim=1`.
+**Status: P4, update works end to end on a real device.** From LineageOS 24 (USB debugging on) the tool
+goes ADB → lk2nd → EDL on its own, identifies the unit (Sahara), loads the Lenovo programmer, checks the
+partition table, makes a verified backup, checks the image hashes, writes (boot last), reads everything back
+(VERIFY OK), reboots and waits for Android, all with its own WebUSB code. From 15.1/stock: EDL by buttons.
+Not yet: installing Kiosk Satellite over WebUSB (P5). The whole wizard also runs on the **simulated device**
+at `?sim=1`.
 
 ## Run
 
@@ -23,17 +24,19 @@ pnpm exec tsx tests/e2e/walkthrough.ts .sim/shots   # simulator: drives the UI i
 pnpm exec tsx tests/e2e/real-mode.ts .sim/shots     # real-device mode: home + the "enter EDL" card
 ```
 
-Real device (Linux): the udev rule for 05c6:9008 (`51-edl.rules`, `TAG+="uaccess"`) must be installed, and
-nothing else may hold the device (bkerler edl, QFIL). Open http://localhost:8787, start, and pick
-**QUSB__BULK** in Chrome's device list. EDL devices have no USB serial, so Chrome asks again after every
-new EDL entry.
+Real device (Linux): udev rules for 05c6:9008 (`51-edl.rules`) and Android devices (`51-android.rules`)
+with `TAG+="uaccess"`, and nothing else may hold the device: **stop the adb server (`adb kill-server`)**,
+close edl/QFIL. Open http://localhost:8787 and start; pick the ThinkSmart in Chrome's device list
+(ThinkView Smart, the lk2nd fastboot device, or QUSB__BULK). Chrome remembers ADB and fastboot; EDL devices
+have no USB serial, so it asks again after every EDL entry. The first time, the unit asks
+"Allow USB debugging?" for this browser.
 
 Hardware tools (node-usb, same code as the page; only `--flash` writes):
 
 ```sh
 pnpm exec tsx tools/edl-probe.ts --parts boot,persist --compare <backup dir with SHA256SUMS.rl> [--reset] [--trace]
 pnpm exec tsx tools/real-flow.ts --backup --compare <backup dir> --restart   # the app's detect + backup flow, needs pnpm dev
-pnpm exec tsx tools/real-flow.ts --flash build37 --restart                   # the app's flash step: image check, write, VERIFY
+pnpm exec tsx tools/real-flow.ts --flash build37 --boot                      # from Android/fastboot/EDL: detect, check, write, VERIFY, boot check
 pnpm exec tsx tools/verify-set.ts build37    # hash a set the way the page does (incl. sparse expansion), needs pnpm dev
 ```
 
@@ -51,6 +54,7 @@ backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into
 |---|---|
 | `src/core/` | Device pins (HWID, PK_HASH, partition LBAs, write order), write planning, loader checks + loader files (zip), CRC. No I/O |
 | `src/usb/` | WebUSB bulk pipe (timeouts without losing data) and the `UsbGateway` (navigator.usb or node-usb) |
+| `src/adb/`, `src/fastboot/` | ADB over WebUSB (Tango), minimal fastboot (getvar, `oem reboot-edl` only) |
 | `src/edl/` | Sahara, Firehose (read-only in P1), GPT parsing, `RealEdlSession` |
 | `src/image/` | Streaming sparse expansion and hashing (what is hashed is what gets written) |
 | `tools/` | Hardware checks from Node: `edl-probe.ts`, `real-flow.ts` |

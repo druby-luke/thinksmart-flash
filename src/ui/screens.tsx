@@ -6,7 +6,7 @@ import type { FlashSession, SessionState } from '../flows/session.ts';
 import { PRESETS, type AnimationScale, type SetupOptions } from '../flows/setup.ts';
 import { bytes, eta, shortHash } from './format.ts';
 import { CheckCircle, Lock, Shield } from './icons.tsx';
-import { Bar, EnterEdlCard, LoaderLine, PartitionRow, ScreenHeader, TaskIcon, TaskList, UsbDebuggingCard } from './parts.tsx';
+import { AllowUsbDebuggingCard, Bar, EnterEdlCard, LoaderLine, PartitionRow, UsbPermissionCard, ScreenHeader, TaskIcon, TaskList, UsbDebuggingCard } from './parts.tsx';
 
 interface P {
   s: SessionState;
@@ -94,8 +94,10 @@ export function Detect({ s, session }: P) {
   const done = s.steps.detect === 'done';
   return (
     <div className="stack">
-      <ScreenHeader title={done ? 'Device verified' : 'Connecting in EDL mode'} sub={session.isSimulated ? 'EDL is the boot-ROM mode the tool writes in. From LineageOS 24 the tool gets there on its own; no buttons needed.' : 'EDL is the boot-ROM mode the tool writes in. For now, enter it with the buttons; switching from LineageOS 24 automatically arrives in a later build.'} />
-      {s.attention === 'enter-edl' || s.attention === 'edl-slow' ? <EnterEdlCard slow={s.attention === 'edl-slow'} onChoose={s.usbPermissionNeeded ? () => void session.requestUsb() : undefined} /> : null}
+      <ScreenHeader title={done ? 'Device verified' : 'Connecting in EDL mode'} sub={session.isSimulated ? 'EDL is the boot-ROM mode the tool writes in. From LineageOS 24 the tool gets there on its own; no buttons needed.' : 'EDL is the boot-ROM mode the tool writes in. From LineageOS 24 with USB debugging on, the tool gets there on its own; otherwise use the buttons.'} />
+      {s.attention === 'enter-edl' || s.attention === 'edl-slow' ? <EnterEdlCard slow={s.attention === 'edl-slow'} onChoose={s.usbPermissionNeeded === 'edl' ? () => void session.requestUsb() : undefined} /> : null}
+      {s.attention === 'allow-usb-debugging' && <AllowUsbDebuggingCard />}
+      {s.usbPermissionNeeded && s.attention !== 'enter-edl' && s.attention !== 'edl-slow' && <UsbPermissionCard mode={s.usbPermissionNeeded} onChoose={() => void session.requestUsb()} />}
       <TaskList tasks={s.tasks.detect} placeholder={['Connected over ADB', 'Reboot to bootloader', 'lk2nd fastboot found', 'Switch to EDL', 'EDL device found', 'Device identity', 'Loader', 'Storage and partition table']} />
       {done && (
         <div className="row">
@@ -325,6 +327,8 @@ export function Boot({ s, session }: P) {
     <div className="stack">
       <ScreenHeader title={done ? 'LineageOS 24 is running' : 'Starting LineageOS 24'} sub={clean ? 'The first boot takes 1–3 minutes. After that the tool needs USB debugging for the setup.' : 'Usually about 30 seconds. The tool then checks that the update kept everything.'} />
       {s.attention === 'enable-usb-debugging' && <UsbDebuggingCard />}
+      {s.attention === 'allow-usb-debugging' && <AllowUsbDebuggingCard />}
+      {s.usbPermissionNeeded && <UsbPermissionCard mode={s.usbPermissionNeeded} onChoose={() => void session.requestUsb()} />}
       <TaskList tasks={s.tasks.boot} />
       <div className="row">
         <button type="button" className="btn btn-primary" disabled={!done} onClick={() => session.toSetup()}>{clean ? 'Continue to setup' : 'Check setup items'}</button>

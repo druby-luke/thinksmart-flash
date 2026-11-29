@@ -18,7 +18,7 @@ await page.addInitScript(() => {
   navigator.usb.requestDevice = () => Promise.reject(new DOMException('No device selected.', 'NotFoundError'));
 });
 await page.goto(`${base}/?theme=light`);
-await page.getByText('Real device · read-only preview').waitFor();
+await page.getByRole('link', { name: 'Simulator' }).waitFor(); // only shown in real-device mode
 await page.getByText(/known-good ✓/).waitFor();
 await page.screenshot({ path: `${out}/20-real-home.png`, fullPage: true });
 await page.getByRole('button', { name: /^Update a ThinkSmart to/ }).click();

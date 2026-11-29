@@ -3,22 +3,26 @@
 // navigator.usb (headless Chrome can't click through the WebUSB chooser). Needs `pnpm dev` running.
 //
 //   pnpm exec tsx tools/real-flow.ts [--backup] [--compare <legacy backup dir with SHA256SUMS.rl>]
-//                                    [--flash <tag> [--clean]] [--restart]
+//                                    [--flash <tag> [--clean] [--boot]] [--restart]
+// Starts from whatever mode the unit is in (Android with USB debugging, lk2nd fastboot, or EDL).
+// --boot: after VERIFY OK, reboot and run the app's boot check (wait for Android over ADB, update checks).
+// Stop the system adb server first (adb kill-server): it holds the ADB interface.
 // --flash runs the app's flash step (backup gate, image check, write, readback verify) with the named set.
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { WebUSB } from 'usb';
+import { nodeWebUsb } from './node-usb.ts';
 import { realClock } from '../src/core/clock.ts';
 import { FlashSession } from '../src/flows/session.ts';
 import { BrowserHost, StreamingVerifier } from '../src/host/host.ts';
 import { UsbGateway } from '../src/usb/webusb-gateway.ts';
+import { SystemAdbKeyStore } from './adb-key.ts';
 
 const { values: a } = parseArgs({
   options: {
     backup: { type: 'boolean', default: false }, compare: { type: 'string' }, restart: { type: 'boolean', default: false },
-    flash: { type: 'string' }, clean: { type: 'boolean', default: false },
+    flash: { type: 'string' }, clean: { type: 'boolean', default: false }, boot: { type: 'boolean', default: false },
   },
 });
 
@@ -32,9 +36,11 @@ const ts = () => `${((performance.now() - t0) / 1000).toFixed(1).padStart(6)}s`;
 const host = new BrowserHost({ sim: false });
 let session: FlashSession | null = null;
 const gateway = new UsbGateway({
-  usb: new WebUSB({ allowAllDevices: true }) as unknown as USB,
+  usb: nodeWebUsb(),
   loaderBytes: (info) => host.getLoaderBytes(info),
+  adbCredentials: new SystemAdbKeyStore(),
   log: (t) => session?.log(t),
+  onAdbAuthWaiting: (w) => { if (w) console.log('  … waiting: the device may be asking "Allow USB debugging?"'); },
 });
 session = new FlashSession({ gateway, host, verifier: new StreamingVerifier(host), clock: realClock });
 
@@ -44,7 +50,7 @@ session.subscribe(() => {
   const s = session.getSnapshot();
   for (const l of s.logs.slice(shownLogs)) if (!/Finished sector/.test(l)) console.log(`${ts()} │ ${l}`);
   shownLogs = s.logs.length;
-  for (const t of [...s.tasks.detect, ...s.tasks.backup, ...s.tasks.flash, ...s.tasks.verify]) {
+  for (const t of [...s.tasks.detect, ...s.tasks.backup, ...s.tasks.flash, ...s.tasks.verify, ...s.tasks.boot]) {
     const line = `${t.status} ${t.detail ?? ''}`;
     if (t.status !== 'active' && seen.get(t.id) !== line) {
       seen.set(t.id, line);
@@ -103,6 +109,15 @@ if (a.flash) {
   const st = session.getSnapshot();
   console.log(`${ts()} flash + verify of ${st.selectedTag} (${st.mode}) took ${((performance.now() - w0) / 1000).toFixed(0)} s`);
   for (const r of st.verifyRows ?? []) console.log(`         ${JSON.stringify(r)}`);
+}
+
+if (a.flash && a.boot) {
+  const b0 = performance.now();
+  await session.reboot();
+  fail('boot');
+  const st = session.getSnapshot();
+  console.log(`${ts()} booted in ${st.bootSeconds} s (wall ${((performance.now() - b0) / 1000).toFixed(0)} s): ${st.androidAfter?.lineageVersion} ${st.androidAfter?.fingerprint}`);
+  process.exit(0);
 }
 
 if (a.restart) {
