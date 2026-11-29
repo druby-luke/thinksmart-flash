@@ -149,27 +149,29 @@ describe('zip', () => {
 });
 
 describe.runIf(haveLoader)('loader checks on the real programmer', () => {
-  const real = new Uint8Array(readFileSync(REAL_LOADER));
+  // Read lazily: runIf skips the tests, but the describe body still runs on machines without the loader (CI).
+  let cached: Uint8Array | null = null;
+  const loaderBytes = () => (cached ??= new Uint8Array(readFileSync(REAL_LOADER)));
 
   it('the configured loader is Lenovo-signed for this device and known-good', () => {
-    const info = describeLoader(real, LOADER_NAME, 'configured-path');
+    const info = describeLoader(loaderBytes(), LOADER_NAME, 'configured-path');
     expect(info.rootCertSha256).toBe(DEVICE.pkHash);
     expect(checkLoader(info, DEVICE.pkHash)).toMatchObject({ ok: true, knownGood: true });
   });
 
   it('a tampered copy (one code byte) is not known-good: it needs the typed confirmation', () => {
-    const t = real.slice();
+    const t = loaderBytes().slice();
     t[0x1000] = t[0x1000]! ^ 0xff;
     const v = checkLoader(describeLoader(t, 'tampered.mbn', 'dropped-file'), DEVICE.pkHash);
     expect(v).toMatchObject({ ok: true, knownGood: false });
   });
 
   it('a copy with a different root certificate is refused outright (wrong key)', () => {
-    const info = describeLoader(real, LOADER_NAME, 'dropped-file');
-    const root = describeLoader(real, '', 'dropped-file');
+    const info = describeLoader(loaderBytes(), LOADER_NAME, 'dropped-file');
+    const root = describeLoader(loaderBytes(), '', 'dropped-file');
     expect(root.certificates).toBeGreaterThanOrEqual(2);
     // Change one byte inside the last (root) certificate.
-    const t = real.slice();
+    const t = loaderBytes().slice();
     const certStart = findLastCert(t);
     t[certStart + 200] = t[certStart + 200]! ^ 0xff;
     const v = checkLoader(describeLoader(t, 'wrong-pk.mbn', 'dropped-file'), DEVICE.pkHash);
