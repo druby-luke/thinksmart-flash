@@ -340,7 +340,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (!trusted(req)) return send(res, 403, { error: 'forbidden' });
+    if (!trusted(req)) {
+      console.warn(`403: host=${req.headers.host ?? '-'} origin=${req.headers.origin ?? '-'} port=${PORT} ${req.method} ${url.pathname}`);
+      return send(res, 403, { error: 'forbidden' });
+    }
     try {
       if (url.pathname.startsWith('/api/')) {
         if (!(await api(req, res, url))) send(res, 404, { error: 'not found' });
@@ -363,7 +366,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   PORT = (server.address() as { port: number }).port;
   config.port = PORT;
   return {
-    url: `http://localhost:${PORT}`,
+    // 127.0.0.1, not "localhost": on Windows localhost may resolve to ::1 first.
+    url: `http://127.0.0.1:${PORT}`,
     port: PORT,
     config,
     close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); void vite?.close(); }),

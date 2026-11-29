@@ -39,6 +39,12 @@ function defaults(): Partial<Config> {
 let server: RunningServer | null = null;
 let win: BrowserWindow | null = null;
 const smoke = process.env.THINKSMART_SMOKE; // e2e: load, screenshot to this path, quit
+// In smoke mode, keep the server's warnings for the report (a GUI app's console isn't visible on Windows CI).
+const warnings: string[] = [];
+if (smoke) {
+  const warn = console.warn.bind(console);
+  console.warn = (...a: unknown[]) => { warnings.push(a.map(String).join(' ')); warn(...a); };
+}
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => {
@@ -147,14 +153,18 @@ async function main() {
 
   await win.loadURL(`${server.url}/${smoke ? '?theme=light' : ''}`);
   if (smoke) {
-    for (let i = 0; i < 60 && !(await win.webContents.executeJavaScript('document.body.innerText.includes("ThinkSmart Flash")')); i++) {
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    await new Promise((r) => setTimeout(r, 1500));
+    // The start screen must really render (a 403 or a blank page also gives a screenshot).
+    const ready = 'document.body.innerText.includes("Newest build") && document.body.innerText.includes("Settings")';
+    let ok = false;
+    for (let i = 0; i < 80 && !(ok = await win.webContents.executeJavaScript(ready)); i++) await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 1000));
     const { writeFileSync } = await import('node:fs');
     writeFileSync(smoke, (await win.webContents.capturePage()).toPNG());
-    console.log(`smoke: ${server.url} ok, screenshot ${smoke}`);
-    app.exit(0);
+    const text = String(await win.webContents.executeJavaScript('document.body.innerText')).slice(0, 200).replace(/\s+/g, ' ');
+    const line = `smoke: ${server.url} ${ok ? 'ok' : `FAILED, page says: ${text}`}; screenshot ${smoke}`;
+    console.log(line);
+    writeFileSync(`${smoke}.txt`, [line, ...warnings].join('\n') + '\n');
+    app.exit(ok ? 0 : 1);
   }
 }
 

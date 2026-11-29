@@ -8,6 +8,6 @@ const root = resolve(import.meta.dirname, '..');
 const defaults = JSON.parse(await readFile(join(root, 'flashtool.config.json'), 'utf8')) as Partial<Config>;
 const dev = process.argv.includes('--dev');
 const s = await startServer({ root, defaults, localConfigPath: join(root, 'flashtool.config.local.json'), simDir: join(root, '.sim'), dev });
-console.log(`ThinkSmart Flash on ${s.url}  (${dev ? 'dev' : 'production'})`);
+console.log(`ThinkSmart Flash on ${s.url.replace('127.0.0.1', 'localhost')}  (${dev ? 'dev' : 'production'})`);
 console.log(`  image sets: ${s.config.flashDir}`);
 console.log(`  backups:    ${s.config.backupsDir}  (simulator: ${s.config.simBackupsDir})`);
