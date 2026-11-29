@@ -8,7 +8,10 @@
   - A tampered loader needs the typed confirmation, a wrong-key loader is refused (tests/p1.test.ts); the real 1.3 GB stock zip yields the known-good loader with < 8 MB read.
   - Found on the device: the programmer blocks while it has output pending, so the pipe keeps an IN transfer open before every write; `<power value="edl"/>` is not supported, so a programmer left over from an earlier session is reset and the person enters EDL again (`edl-stale` card).
   - The browser needs one chooser pick per EDL entry: 05c6:9008 has no USB serial, so Chrome forgets the permission on re-enumeration. The desktop app (node-usb) doesn't have this.
-- **Next: P2** (sparse expansion + streaming hashes), then **P3** (write + readback). Until P3 the flash step is locked on a real device.
+- **P2 done:** streaming sparse expansion (`src/image/sparse.ts`: RAW, FILL, DONT_CARE → zeros, CRC chunk; headers may straddle input pieces) and streaming hashes in the page (`src/image/stream.ts`, noble sha256 at 170–220 MB/s); the companion server streams image files (Range supported); the flash step's image check now hashes in the page (`StreamingVerifier`).
+  - Acceptance: all 6 wipe images in `flash/*-clean` (incl. 2 × 4 GB userdata) reproduce EXPANDED.tsv; our expansion = `simg2img` byte for byte; `tools/verify-set.ts` checks a whole set through the page's code path (build37 + build15-clean all ✓).
+  - Hashing stays on the main thread for now: at 200 MB/s it costs ~16 % of a core while writing at 34 MB/s. A worker is an option if the UI stutters.
+- **Next: P3** (write + streaming readback verify). Until then the flash step is locked on a real device.
 
 Our own browser tool (Chromium, WebUSB) that:
 1. flashes or updates a Lenovo ThinkSmart View (CD-18781Y) to the **latest LineageOS 24 build from druby-luke** (clean install or keep data), and

@@ -3,6 +3,7 @@
 
 import { FlashError } from '../core/errors.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
+import { hashBytes, readableChunks, type ByteSource } from '../image/stream.ts';
 
 export interface BackupSummary {
   dir: string;
@@ -44,6 +45,8 @@ export interface Host {
   findBackup(serial: string): Promise<BackupSummary | null>;
   createBackup(serial: string, label: string): Promise<BackupWriter>;
   kioskSatelliteRelease(): Promise<ApkRelease | null>;
+  /** The bytes of one image file as stored (sparse files stay sparse; src/image expands them). */
+  openImage?(set: ImageSet, file: ImageFile, signal?: AbortSignal): Promise<ByteSource>;
   saveReport(tag: string, report: unknown): Promise<string>;
 }
 
@@ -144,6 +147,12 @@ export class BrowserHost implements Host {
     };
   }
 
+  async openImage(set: ImageSet, file: ImageFile, signal?: AbortSignal): Promise<ByteSource> {
+    const r = await fetch(`/api/sets/${encodeURIComponent(set.tag)}/files/${encodeURIComponent(file.name)}`, { signal });
+    if (!r.ok || !r.body) throw new FlashError('image-set-invalid', `${file.name} can’t be read from ${set.tag} (${r.status}).`, 'untouched');
+    return readableChunks(r.body, signal);
+  }
+
   kioskSatelliteRelease(): Promise<ApkRelease | null> {
     return this.json<ApkRelease | null>('/api/releases/kiosk-satellite');
   }
@@ -155,5 +164,20 @@ export class BrowserHost implements Host {
       body: JSON.stringify({ tag, report }),
     });
     return r.path;
+  }
+}
+
+/** Hashes the stored file (as in SHA256SUMS) through the host, in the page itself. */
+export class StreamingVerifier implements ImageVerifier {
+  constructor(private readonly host: Host) {}
+
+  async verify(set: ImageSet, file: ImageFile, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<string> {
+    if (!this.host.openImage) throw new Error('This host can’t read image files.');
+    const src = await this.host.openImage(set, file, signal);
+    const r = await hashBytes(src, (n) => onProgress(n, file.bytes), signal);
+    if (r.bytes !== file.bytes) {
+      throw new FlashError('image-corrupt', `${file.name} is ${r.bytes} bytes, expected ${file.bytes}.`, 'untouched', { file: file.name });
+    }
+    return r.sha256;
   }
 }

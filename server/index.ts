@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { homedir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
 import type { BackupSummary } from '../src/host/host.ts';
-import { findBackup, listSets, readLoader } from './catalog.ts';
+import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DEV = process.argv.includes('--dev');
@@ -92,6 +92,25 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
 
   if (req.method === 'GET' && url.pathname === '/api/config') {
     send(res, 200, { flashDir: config.flashDir, backupsDir: config.backupsDir, loaderPath: config.loaderPath, dev: DEV });
+    return true;
+  }
+  // One image file of a set, streamed (Range supported). Only names listed in the set's SHA256SUMS.
+  if (req.method === 'GET' && parts[1] === 'sets' && parts.length === 5 && parts[3] === 'files') {
+    const dir = setDir(config.flashDir, parts[2]!);
+    const set = dir ? (await listSets(config.flashDir)).find((x) => x.tag === parts[2]) : null;
+    const file = set?.files.find((f) => f.name === parts[4]);
+    if (!dir || !file) return send(res, 404, { error: 'no such image' }), true;
+    const path = join(dir, file.name);
+    const size = (await stat(path)).size;
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    const start = range ? Number(range[1]) : 0;
+    const end = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end && size > 0) return send(res, 416, { error: 'bad range' }), true;
+    res.writeHead(range ? 206 : 200, {
+      'content-type': 'application/octet-stream', 'content-length': String(end - start + 1), 'accept-ranges': 'bytes',
+      'cache-control': 'no-store', ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
+    });
+    createReadStream(path, { start, end, highWaterMark: 4 << 20 }).pipe(res);
     return true;
   }
   if (req.method === 'GET' && url.pathname === '/api/sets') {
@@ -238,6 +257,9 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// Clients may sit idle between long hashing passes; keep idle connections longer than they do (Node default: 5 s).
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 server.listen(config.port, '127.0.0.1', () => {
   console.log(`ThinkSmart Flash on http://localhost:${config.port}  (${DEV ? 'dev' : 'production'})`);
   console.log(`  image sets: ${config.flashDir}`);

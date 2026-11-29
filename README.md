@@ -32,6 +32,7 @@ Hardware tools (read-only, node-usb, same code as the page):
 ```sh
 pnpm exec tsx tools/edl-probe.ts --parts boot,persist --compare <backup dir with SHA256SUMS.rl> [--reset] [--trace]
 pnpm exec tsx tools/real-flow.ts --backup --compare <backup dir> --restart   # the app's detect + backup flow, needs pnpm dev
+pnpm exec tsx tools/verify-set.ts build37    # hash a set the way the page does (incl. sparse expansion), needs pnpm dev
 ```
 
 Simulator URL options: `?sim=1` or `?scenario=<id>&speed=<1|5|10|30>&theme=<light|dark>`. The **Simulator** button in the top bar
@@ -49,6 +50,7 @@ backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into
 | `src/core/` | Device pins (HWID, PK_HASH, partition LBAs, write order), write planning, loader checks + loader files (zip), CRC. No I/O |
 | `src/usb/` | WebUSB bulk pipe (timeouts without losing data) and the `UsbGateway` (navigator.usb or node-usb) |
 | `src/edl/` | Sahara, Firehose (read-only in P1), GPT parsing, `RealEdlSession` |
+| `src/image/` | Streaming sparse expansion and hashing (what is hashed is what gets written) |
 | `tools/` | Hardware checks from Node: `edl-probe.ts`, `real-flow.ts` |
 | `src/device/gateway.ts` | The device boundary: `AdbSession`, `FastbootSession`, `EdlSession`. P1–P4 implement it over USB |
 | `src/sim/` | The simulated ThinkSmart + scenarios + sample sets |

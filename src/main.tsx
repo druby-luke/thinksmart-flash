@@ -3,8 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { realClock, ScaledClock } from './core/clock.ts';
 import type { ImageSet } from './core/types.ts';
 import { FlashSession } from './flows/session.ts';
-import type { ImageVerifier } from './host/host.ts';
-import { BrowserHost } from './host/host.ts';
+import { BrowserHost, StreamingVerifier } from './host/host.ts';
 import { UsbGateway } from './usb/webusb-gateway.ts';
 import { SimGateway } from './sim/device.ts';
 import { SAMPLE_SETS, SimVerifier, simLoader } from './sim/host.ts';
@@ -41,11 +40,6 @@ function createSession(scenarioId: string, speed: number): FlashSession {
   return session;
 }
 
-/** Image hashing before a write arrives with the write path (P2/P3); the flash step is locked until then. */
-const noVerifier: ImageVerifier = {
-  verify: () => Promise.reject(new Error('Image verification arrives in P2.')),
-};
-
 function createRealSession(): FlashSession {
   const host = new BrowserHost({ sim: false });
   let session: FlashSession | null = null;
@@ -55,7 +49,7 @@ function createRealSession(): FlashSession {
     log: (text) => session?.log(text),
     onPermissionNeeded: (v) => session?.setUsbPermissionNeeded(v),
   });
-  session = new FlashSession({ gateway, host, verifier: noVerifier, clock: realClock });
+  session = new FlashSession({ gateway, host, verifier: new StreamingVerifier(host), clock: realClock });
   return session;
 }
 
