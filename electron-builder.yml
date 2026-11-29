@@ -1,0 +1,47 @@
+# Desktop packages (PLAN.md §12): rpm, deb, AppImage, Windows NSIS installer. Unsigned; SHA256SUMS per release.
+appId: io.github.druby-luke.thinksmart-flash
+productName: ThinkSmart Flash
+executableName: thinksmart-flash
+copyright: Apache-2.0
+directories:
+  output: release
+  buildResources: build
+# Everything runs from the built page (dist/) and one bundled main file; no node_modules in the package.
+files:
+  - dist/**
+  - "!dist/**/*.map"
+  - dist-electron/main.cjs
+  - build/icon.png
+  - package.json
+  - "!node_modules/**"
+extraResources:
+  - from: build/linux/60-thinksmart-flash.rules
+    to: udev/60-thinksmart-flash.rules
+artifactName: thinksmart-flash-${version}-${arch}.${ext}
+linux:
+  target: [AppImage, deb, rpm]
+  category: Utility
+  icon: build/icon.png
+  synopsis: Install LineageOS 24 on a Lenovo ThinkSmart View and set it up as a Home Assistant kiosk
+  description: >-
+    Flash tool for the Lenovo ThinkSmart View (CD-18781Y): installs or updates LineageOS 24 over USB
+    (Qualcomm EDL/Firehose, fastboot, ADB), with a verified backup first and readback verification, then sets
+    the unit up with Kiosk Satellite. Includes a udev rule so no root is needed.
+  maintainer: druby-luke <11366524+druby-luke@users.noreply.github.com>
+  vendor: druby-luke
+deb:
+  afterInstall: build/linux/after-install.sh
+  afterRemove: build/linux/after-remove.sh
+rpm:
+  afterInstall: build/linux/after-install.sh
+  afterRemove: build/linux/after-remove.sh
+win:
+  target: [nsis]
+  icon: build/icon.png
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: ThinkSmart Flash
+publish: null

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BACKUP_PARTITIONS, KIOSK_SATELLITE, WRITABLE } from '../core/device-profile.ts';
 import { planWrites } from '../core/plan.ts';
 import type { ImageSet, WritePlanItem } from '../core/types.ts';
 import type { FlashSession, SessionState } from '../flows/session.ts';
+import type { SettingKey, Settings } from '../host/host.ts';
 import { PRESETS, type AnimationScale, type SetupOptions } from '../flows/setup.ts';
 import { bytes, eta, shortHash } from './format.ts';
 import { CheckCircle, Lock, Shield } from './icons.tsx';
@@ -39,7 +40,15 @@ export function Home({ s, session }: P) {
           </label>
         </div>
         {s.setsError && <p className="status-bad">Could not read the image sets: {s.setsError}</p>}
-        {!s.sets.length && !s.setsError && <p className="muted">No image sets found in the flash folder.</p>}
+        {!s.sets.length && !s.setsError && (
+          <div className="row" style={{ gap: 12 }}>
+            <p className="muted grow" style={{ minWidth: 280 }}>
+              No image sets yet. Put a <span className="mono">flash-images-&lt;tag&gt;</span> folder (with its <span className="mono">SHA256SUMS</span>) in the image sets folder, or choose another folder in Settings.
+            </p>
+            <button type="button" className="btn btn-ghost" onClick={() => session.openSettings()}>Open settings</button>
+          </div>
+        )}
+        {!set && <LoaderLine s={s} session={session} />}
         {set && (
           <>
             <div className="grid-3">
@@ -447,6 +456,54 @@ export function Done({ s, session }: P) {
         </div>
       </section>
       <p className="small muted">{s.reportPath ? <>Report saved: <span className="mono">{s.reportPath}</span></> : 'Saving the report…'}</p>
+    </div>
+  );
+}
+
+// ---- settings --------------------------------------------------------------------------------
+
+const SETTING_FIELDS: { key: SettingKey; label: string; hint: string; optional?: boolean }[] = [
+  { key: 'flashDir', label: 'Image sets folder', hint: 'Holds flash-images-<tag>/ folders with SHA256SUMS. Reports are saved next to them.' },
+  { key: 'backupsDir', label: 'Backups folder', hint: 'One folder per unit and date. Keep a second copy somewhere else.' },
+  { key: 'loaderPath', label: 'Firehose loader', hint: 'prog_emmc_firehose_8953_ddr.mbn from the Lenovo stock package. Picking the stock zip on the start screen saves it here.' },
+  { key: 'apkDir', label: 'Downloads folder', hint: 'Kiosk Satellite and Shizuku APKs, checked against their published hashes.' },
+  { key: 'sessionLog', label: 'Session log (optional)', hint: 'A Markdown file that gets one line per real run.', optional: true },
+];
+
+export function SettingsScreen({ session }: P) {
+  const [values, setValues] = useState<Settings | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  useEffect(() => {
+    session.getSettings().then(setValues, (e) => setStatus(`Could not load the settings: ${e instanceof Error ? e.message : e}`));
+  }, [session]);
+  if (!values) return <div className="stack"><ScreenHeader title="Settings" />{status ? <p className="status-bad">{status}</p> : <p className="muted">Loading…</p>}</div>;
+  const save = async () => {
+    setStatus('Saving…');
+    try {
+      await session.saveSettings(Object.fromEntries(SETTING_FIELDS.map((f) => [f.key, values[f.key]])));
+      setStatus('Saved.');
+    } catch (e) {
+      setStatus(`Not saved: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+  return (
+    <div className="stack">
+      <ScreenHeader title="Settings" sub={<>Folders and files the tool uses. Saved in <span className="mono">{values.configFile}</span>.</>} />
+      <section className="card stack" style={{ gap: 18 }}>
+        {SETTING_FIELDS.map((f) => (
+          <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontWeight: 600 }}>{f.label}</span>
+            <input className="text-input mono" style={{ fontSize: 13 }} value={values[f.key] ?? ''} placeholder={f.optional ? 'off' : ''}
+              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} spellCheck={false} />
+            <span className="tiny muted">{f.hint}</span>
+          </label>
+        ))}
+      </section>
+      <div className="row">
+        <button type="button" className="btn btn-primary" onClick={() => void save()}>Save</button>
+        <button type="button" className="btn btn-ghost" onClick={() => session.goHome()}>Back to start</button>
+        {status && <span className="small muted" role="status">{status}</span>}
+      </div>
     </div>
   );
 }

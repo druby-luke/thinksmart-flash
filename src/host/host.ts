@@ -31,6 +31,9 @@ export interface BackupWriter {
 
 export type ApkKey = 'kiosk-satellite' | 'shizuku';
 
+export type SettingKey = 'flashDir' | 'backupsDir' | 'loaderPath' | 'apkDir' | 'sessionLog';
+export type Settings = Record<SettingKey, string | null> & { configFile: string };
+
 export interface ApkRelease {
   version: string;
   name: string;
@@ -43,6 +46,11 @@ export interface Host {
   listSets(): Promise<ImageSet[]>;
   getLoader(): Promise<LoaderInfo | null>;
   getLoaderBytes(info: LoaderInfo): Promise<Uint8Array>;
+  /** Folders and files the tool uses (settings screen). */
+  getSettings?(): Promise<Settings>;
+  saveSettings?(patch: Partial<Record<SettingKey, string | null>>): Promise<void>;
+  /** Keeps a picked loader at the configured path (only when none is there yet). */
+  rememberLoader?(bytes: Uint8Array): Promise<void>;
   /** Loader option B: a file the person picked replaces the configured one for this session. */
   setLoaderOverride?(loader: { info: LoaderInfo; bytes: Uint8Array } | null): void;
   findBackup(serial: string): Promise<BackupSummary | null>;
@@ -69,6 +77,18 @@ export class BrowserHost implements Host {
 
   setLoaderOverride(loader: { info: LoaderInfo; bytes: Uint8Array } | null) {
     this.override = loader;
+  }
+
+  getSettings(): Promise<Settings> {
+    return this.json<Settings>('/api/config');
+  }
+
+  async saveSettings(patch: Partial<Record<SettingKey, string | null>>): Promise<void> {
+    await this.json('/api/config', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
+  }
+
+  async rememberLoader(bytes: Uint8Array): Promise<void> {
+    await this.json('/api/loader', { method: 'PUT', body: new Blob([bytes as BlobPart]) });
   }
 
   private async json<T>(url: string, init?: RequestInit): Promise<T> {

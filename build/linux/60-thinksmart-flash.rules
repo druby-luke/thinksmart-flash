@@ -1,0 +1,8 @@
+# ThinkSmart Flash: lets the logged-in user reach a Lenovo ThinkSmart View over USB (no root needed).
+# Qualcomm EDL (QUSB__BULK), the mode the tool flashes in
+SUBSYSTEM=="usb", ATTR{idVendor}=="05c6", ATTR{idProduct}=="9008", TAG+="uaccess"
+# lk2nd fastboot (only used for "oem reboot-edl")
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", ATTR{idProduct}=="d00d", TAG+="uaccess"
+# Android with USB debugging (LineageOS 24: adb, or mtp+adb)
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", ATTR{idProduct}=="4ee7", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", ATTR{idProduct}=="4ee2", TAG+="uaccess"

@@ -4,7 +4,7 @@ import type { StepId } from '../flows/context.ts';
 import { SCENARIOS } from '../sim/scenarios.ts';
 import { ErrorCard } from './ErrorCard.tsx';
 import { Check, Chevron, Logo, Warn } from './icons.tsx';
-import { Backup, Boot, Detect, Done, Flash, Home, Setup, Verify } from './screens.tsx';
+import { Backup, Boot, Detect, Done, Flash, Home, SettingsScreen, Setup, Verify } from './screens.tsx';
 
 const STEP_META: Record<StepId, { title: string; sub: (s: SessionState) => string }> = {
   detect: { title: 'Detect', sub: () => 'Find the device, switch to EDL' },
@@ -51,6 +51,7 @@ export function App({ session, sim }: { session: FlashSession; sim: SimControls 
         {s.writing && <span role="status" className="busy-banner"><Warn />Writing to the device – do not unplug</span>}
         {sim && <SimPanel sim={sim} busy={s.busy} />}
         {!sim && !s.busy && <a className="btn btn-ghost" href="?sim=1">Simulator</a>}
+        {!sim && !s.busy && <button type="button" className="btn btn-ghost" onClick={() => session.openSettings()}>Settings</button>}
       </header>
 
       <div className="body">
@@ -90,6 +91,7 @@ export function App({ session, sim }: { session: FlashSession; sim: SimControls 
           {s.screen === 'boot' && <Boot s={s} session={session} />}
           {s.screen === 'setup' && <Setup s={s} session={session} />}
           {s.screen === 'done' && <Done s={s} session={session} />}
+          {s.screen === 'settings' && <SettingsScreen s={s} session={session} />}
         </main>
       </div>
 

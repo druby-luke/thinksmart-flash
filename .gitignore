@@ -7,3 +7,7 @@ flashtool.config.local.json
 *.elf
 programmer*.bin
 .sim-dev.log
+
+# desktop app
+release
+dist-electron

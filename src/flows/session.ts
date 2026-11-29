@@ -18,7 +18,7 @@ import { checkImages, writePlan } from './flash.ts';
 import { applySetup, type SetupItemResult, type SetupOptions } from './setup.ts';
 import { verifyPlan, type VerifyRow } from './verify.ts';
 
-export type Screen = 'home' | StepId | 'done';
+export type Screen = 'home' | StepId | 'done' | 'settings';
 export type StepState = 'pending' | 'active' | 'done' | 'failed' | 'skipped';
 export const STEPS: StepId[] = ['detect', 'backup', 'flash', 'verify', 'boot', 'setup'];
 
@@ -177,6 +177,17 @@ export class FlashSession {
     try {
       const picked = await loaderFromFile(fileAccess(file), name);
       if (!this.deps.host.setLoaderOverride) throw new Error('This host can’t use a picked loader.');
+      // No loader configured yet (typical first run of the app): keep this one, so it's asked for only once.
+      this.deps.host.setLoaderOverride(null); // ask for the configured one, not an earlier pick
+      const configured = await this.deps.host.getLoader().catch(() => null);
+      if (!configured && this.deps.host.rememberLoader) {
+        await this.deps.host.rememberLoader(picked.bytes);
+        this.deps.host.setLoaderOverride(null);
+        const saved = await this.deps.host.getLoader();
+        this.set({ loader: saved, loaderError: null });
+        this.log(`loader: saved ${picked.info.sha256.slice(0, 16)}… at the configured path`);
+        return;
+      }
       this.deps.host.setLoaderOverride(picked);
       this.set({ loader: picked.info, loaderError: null });
       this.log(`loader: ${picked.info.fileName} sha256 ${picked.info.sha256.slice(0, 16)}… (picked)`);
@@ -394,6 +405,22 @@ export class FlashSession {
 
   dismissError() {
     this.set({ error: null });
+  }
+
+  getSettings() {
+    if (!this.deps.host.getSettings) return Promise.reject(new Error('Settings are not available here.'));
+    return this.deps.host.getSettings();
+  }
+
+  async saveSettings(patch: Parameters<NonNullable<Host['saveSettings']>>[0]) {
+    if (!this.deps.host.saveSettings) throw new Error('Settings are not available here.');
+    await this.deps.host.saveSettings(patch);
+    this.set({ selectedTag: null });
+    await this.loadSets();
+  }
+
+  openSettings() {
+    if (!this.state.busy) this.set({ screen: 'settings', error: null });
   }
 
   goHome() {

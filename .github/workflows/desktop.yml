@@ -1,0 +1,86 @@
+# Desktop packages (PLAN.md §12): AppImage + deb + rpm on Linux, NSIS installer on Windows. Unsigned.
+# Manual run: artefacts only. Tag v*: also a draft release with SHA256SUMS (publish by hand after a unit test).
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 12 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 12 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: sudo apt-get update && sudo apt-get install -y rpm xvfb libfuse2t64
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm app:build
+      - run: pnpm exec electron-builder --linux AppImage deb rpm --x64
+      # The packaged app starts, serves its page from the asar and renders the start screen.
+      - run: xvfb-run -a env THINKSMART_SMOKE=$PWD/smoke-linux.png ./release/linux-unpacked/thinksmart-flash --no-sandbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+            smoke-linux.png
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 12 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm app:build
+      - run: pnpm exec electron-builder --win nsis --x64
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $env:THINKSMART_SMOKE = "$PWD\smoke-windows.png"
+          Start-Process -FilePath "release\win-unpacked\thinksmart-flash.exe" -Wait -NoNewWindow
+          if (-not (Test-Path smoke-windows.png)) { throw "no smoke screenshot" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            release/*.exe
+            smoke-windows.png
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: cd out && rm -f smoke-*.png && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: out/*

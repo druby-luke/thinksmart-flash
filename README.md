@@ -64,6 +64,29 @@ partitions, and reads every byte back before it lets the device reboot.
 On Linux, give your user access to the device with udev rules for `05c6:9008` (EDL) and Android/fastboot
 devices, and stop a running adb server (`adb kill-server`) so it doesn't hold the USB interface.
 
+## Desktop app (Linux and Windows)
+
+The same tool as an installable app, no Node.js or browser needed. Packages are built by GitHub Actions
+(`desktop` workflow); tagged versions end up as a draft release with `SHA256SUMS`.
+
+| Package | For | USB access |
+|---|---|---|
+| `.rpm` | Fedora, RHEL, openSUSE | Installs the udev rule `60-thinksmart-flash.rules` automatically |
+| `.deb` | Debian, Ubuntu, Raspberry Pi OS (x64) | Same udev rule, installed automatically |
+| `.AppImage` | Any Linux | Offers to install the udev rule on first start (one password prompt) |
+| `.exe` (installer) | Windows 10/11 | For now: install the WinUSB driver for the device once with [Zadig](https://zadig.akeo.ie/) |
+
+The packages are **not code-signed**. Windows shows a SmartScreen warning on first start ("More info → Run
+anyway"); compare the download with `SHA256SUMS` from the release. The Firehose loader and the APKs are never
+in the package: the app asks for the Lenovo stock zip once and downloads Kiosk Satellite and Shizuku itself.
+
+In the app, the device chooser is answered automatically, but only for the ThinkSmart's own USB IDs (EDL,
+lk2nd fastboot, LineageOS ADB). Folders for image sets, backups, the loader and downloads are under
+**Settings** (default `~/ThinkSmartFlash`).
+
+Build locally: `pnpm app` (run), `pnpm dist:linux` (AppImage; deb/rpm need `fpm`'s Ruby, which wants
+`libxcrypt-compat` and `rpm-build`), `pnpm dist:win` (needs Wine on Linux; CI uses a Windows runner).
+
 ## Supported devices
 
 | Device | Status |
@@ -99,12 +122,13 @@ As with any flashing tool: use at your own risk.
 reads it from the official stock firmware zip.
 
 **Which browsers work?** Chromium-based browsers with WebUSB: Chrome, Edge, Brave, Opera. Not Firefox or Safari.
-An installable desktop app (rpm, deb, AppImage, exe) is planned.
+Or use the desktop app (rpm, deb, AppImage, exe), which brings its own Chromium.
 
 ## Status
 
 Update, setup and the browser wizard are tested end to end on a real ThinkSmart View (VERIFY OK, boot in ~40 s).
-A clean install on a fresh unit and the desktop app are next; see [PLAN.md](PLAN.md).
+The desktop app builds and starts on Linux (rpm, deb, AppImage tested in containers); the Windows installer is
+built in CI. A clean install on a fresh unit is next; see [PLAN.md](PLAN.md).
 
 ## Licence
 
@@ -177,6 +201,8 @@ Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, 
 | `src/flows/` | detect → backup → flash → verify → boot → setup, and the `FlashSession` controller (no React) |
 | `src/host/` | Files and network via the companion server (later: Electron IPC) |
 | `src/ui/` | React screens, built from the D0 mockups |
-| `server/` | Companion server: app + `/api` (image sets, backups incl. the skill's legacy layout, loader parse, Kiosk Satellite release) |
+| `server/` | Companion server: app + `/api` (image sets, backups incl. the skill's legacy layout, loader, APKs, settings); `cli.ts` for browser mode |
+| `electron/` | The desktop app: runs the same server in-process, answers the USB chooser for the pinned IDs only |
+| `build/` | App icon, udev rule, rpm/deb install scripts (electron-builder config: `electron-builder.yml`) |
 
 The Firehose programmer is never bundled: it's read from `~/ThinkSmartView/image/` (see PLAN.md §10).

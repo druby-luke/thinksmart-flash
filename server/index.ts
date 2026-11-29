@@ -7,15 +7,17 @@ import { createReadStream } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { extname, join, normalize, resolve } from 'node:path';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
 import type { BackupSummary } from '../src/host/host.ts';
 import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
 
-const ROOT = resolve(import.meta.dirname, '..');
-const DEV = process.argv.includes('--dev');
+/** Where the app's own files live: dist/ (the built page), and the default config next to it. */
+let ROOT = '';
+let DEV = false;
+let PORT = 8787;
 
-interface Config {
+export interface Config {
   port: number;
   flashDir: string;
   backupsDir: string;
@@ -27,16 +29,36 @@ interface Config {
   sessionLog?: string | null;
 }
 
+/** Keys a person may change from the settings screen. */
+export const EDITABLE = ['flashDir', 'backupsDir', 'loaderPath', 'apkDir', 'sessionLog'] as const;
+
+export interface ServerOptions {
+  /** The folder with dist/ (the built page) and, in browser mode, flashtool.config.json. */
+  root: string;
+  /** Defaults; the local file overrides them and is where the settings screen saves. */
+  defaults: Partial<Config>;
+  localConfigPath: string;
+  /** Simulator files (backups, reports) go here, never into the real folders. */
+  simDir: string;
+  /** 0 = any free port. */
+  port?: number;
+  dev?: boolean;
+}
+
+let OPTS: ServerOptions;
 const expand = (p: string) => resolve(ROOT, p.replace(/^~(?=\/|$)/, homedir()));
 
 async function loadConfig(): Promise<Config> {
-  const base = JSON.parse(await readFile(join(ROOT, 'flashtool.config.json'), 'utf8')) as Config;
-  const local = await readFile(join(ROOT, 'flashtool.config.local.json'), 'utf8').then((t) => JSON.parse(t) as Partial<Config>, () => ({}));
-  const c = { ...base, ...local };
-  return { ...c, flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: expand(c.simBackupsDir), loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView'), sessionLog: c.sessionLog ? expand(c.sessionLog) : null };
+  const local = await readFile(OPTS.localConfigPath, 'utf8').then((t) => JSON.parse(t) as Partial<Config>, () => ({}));
+  const c = { ...OPTS.defaults, ...local } as Config;
+  return {
+    ...c, port: OPTS.port ?? c.port ?? 8787,
+    flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: join(OPTS.simDir, 'backups'),
+    loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView'), sessionLog: c.sessionLog ? expand(c.sessionLog) : null,
+  };
 }
 
-const config = await loadConfig();
+let config: Config;
 
 function send(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -72,7 +94,33 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
 
   if (req.method === 'GET' && url.pathname === '/api/config') {
-    send(res, 200, { flashDir: config.flashDir, backupsDir: config.backupsDir, loaderPath: config.loaderPath, dev: DEV });
+    send(res, 200, { ...Object.fromEntries(EDITABLE.map((k) => [k, config[k] ?? null])), dev: DEV, configFile: OPTS.localConfigPath });
+    return true;
+  }
+  if (req.method === 'PUT' && url.pathname === '/api/config') {
+    const patch = await body<Partial<Record<(typeof EDITABLE)[number], string | null>>>(req);
+    const local: Record<string, unknown> = await readFile(OPTS.localConfigPath, 'utf8').then((t) => JSON.parse(t) as Record<string, unknown>, () => ({}));
+    for (const k of EDITABLE) {
+      if (!(k in patch)) continue;
+      const v = patch[k];
+      if (v === null || v === '') delete local[k];
+      else if (typeof v === 'string' && v.length < 1024) local[k] = v.trim();
+    }
+    await mkdir(dirname(OPTS.localConfigPath), { recursive: true });
+    await writeFile(OPTS.localConfigPath, JSON.stringify(local, null, 2) + '\n');
+    config = await loadConfig();
+    send(res, 200, { ok: true });
+    return true;
+  }
+  // Loader option B, remembered: a picked loader is saved at the configured path when none is there yet.
+  if (req.method === 'PUT' && url.pathname === '/api/loader') {
+    const have = await readLoader(config.loaderPath);
+    if (have) return send(res, 409, { error: 'a loader is already configured' }), true;
+    const bytes = await rawBody(req);
+    if (bytes.length > 8 << 20) return send(res, 413, { error: 'too large' }), true;
+    await mkdir(dirname(config.loaderPath), { recursive: true });
+    await writeFile(config.loaderPath, bytes);
+    send(res, 200, await readLoader(config.loaderPath));
     return true;
   }
   // One image file of a set, streamed (Range supported). Only names listed in the set's SHA256SUMS.
@@ -210,7 +258,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const { tag, report } = await body<{ tag: string; report: unknown }>(req);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     // Simulated runs never write into the real flash/ folder.
-    const dir = sim ? join(ROOT, '.sim', 'reports') : join(config.flashDir, safeName(tag));
+    const dir = sim ? join(OPTS.simDir, 'reports') : join(config.flashDir, safeName(tag));
     await mkdir(dir, { recursive: true });
     const path = join(dir, sim ? `${safeName(tag)}-${stamp}.json` : `flash-summary-${stamp}.json`);
     await writeFile(path, JSON.stringify(report, null, 2));
@@ -263,42 +311,61 @@ async function serveStatic(res: ServerResponse, pathname: string) {
 
 // ---- server -----------------------------------------------------------------------------------
 
-const vite = DEV ? await (await import('vite')).createServer({ root: ROOT, server: { middlewareMode: true }, appType: 'spa' }) : null;
-
 /**
  * Only this machine's own page may talk to the server. Binding to 127.0.0.1 keeps other computers out;
  * checking Host (and Origin on writes) keeps other websites out, including via DNS rebinding, since the
  * API hands out backups, image files and the loader.
  */
 function trusted(req: IncomingMessage): boolean {
-  const ok = new Set([`localhost:${config.port}`, `127.0.0.1:${config.port}`]);
+  const ok = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
   if (!ok.has(req.headers.host ?? '')) return false;
   const origin = req.headers.origin;
   if (origin && !ok.has(origin.replace(/^https?:\/\//, ''))) return false;
   return true;
 }
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost');
-  if (!trusted(req)) return send(res, 403, { error: 'forbidden' });
-  try {
-    if (url.pathname.startsWith('/api/')) {
-      if (!(await api(req, res, url))) send(res, 404, { error: 'not found' });
-      return;
-    }
-    if (vite) vite.middlewares(req, res);
-    else await serveStatic(res, url.pathname);
-  } catch (e) {
-    console.error(e);
-    send(res, 500, { error: e instanceof Error ? e.message : String(e) });
-  }
-});
+export interface RunningServer {
+  url: string;
+  port: number;
+  config: Config;
+  close(): Promise<void>;
+}
 
-// Clients may sit idle between long hashing passes; keep idle connections longer than they do (Node default: 5 s).
-server.keepAliveTimeout = 65_000;
-server.headersTimeout = 66_000;
-server.listen(config.port, '127.0.0.1', () => {
-  console.log(`ThinkSmart Flash on http://localhost:${config.port}  (${DEV ? 'dev' : 'production'})`);
-  console.log(`  image sets: ${config.flashDir}`);
-  console.log(`  backups:    ${config.backupsDir}  (simulator: ${config.simBackupsDir})`);
-});
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  OPTS = opts;
+  ROOT = opts.root;
+  DEV = !!opts.dev;
+  config = await loadConfig();
+  const vite = DEV ? await (await import('vite')).createServer({ root: ROOT, server: { middlewareMode: true }, appType: 'spa' }) : null;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (!trusted(req)) return send(res, 403, { error: 'forbidden' });
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        if (!(await api(req, res, url))) send(res, 404, { error: 'not found' });
+        return;
+      }
+      if (vite) vite.middlewares(req, res);
+      else await serveStatic(res, url.pathname);
+    } catch (e) {
+      console.error(e);
+      send(res, 500, { error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  // Clients may sit idle between long hashing passes; keep idle connections longer than they do (Node default: 5 s).
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  await new Promise<void>((res, rej) => {
+    server.once('error', rej);
+    server.listen(config.port, '127.0.0.1', () => res());
+  });
+  PORT = (server.address() as { port: number }).port;
+  config.port = PORT;
+  return {
+    url: `http://localhost:${PORT}`,
+    port: PORT,
+    config,
+    close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); void vite?.close(); }),
+  };
+}

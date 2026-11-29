@@ -6,11 +6,16 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server/index.ts --dev",
+    "dev": "tsx server/cli.ts --dev",
     "build": "vite build",
-    "start": "vite build && tsx server/index.ts",
+    "start": "vite build && tsx server/cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "app:build": "vite build && node scripts/build-electron.mjs",
+    "app": "pnpm app:build && electron .",
+    "dist": "pnpm app:build && electron-builder --linux AppImage deb rpm --win nsis --x64",
+    "dist:linux": "pnpm app:build && electron-builder --linux AppImage deb rpm --x64",
+    "dist:win": "pnpm app:build && electron-builder --win nsis --x64"
   },
   "engines": {
     "node": ">=24"
@@ -32,11 +37,15 @@
     "@types/w3c-web-usb": "^1.0.14",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "playwright-core": "^1.65.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "usb": "^2.19.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
-  }
+  },
+  "main": "dist-electron/main.cjs",
+  "productName": "ThinkSmart Flash"
 }
