@@ -7,7 +7,7 @@ import { createReadStream } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, extname, join, normalize, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import type { BackupSummary } from '../src/host/host.ts';
 import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
@@ -297,7 +297,9 @@ const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javas
 async function serveStatic(res: ServerResponse, pathname: string) {
   const dist = join(ROOT, 'dist');
   let p = normalize(join(dist, decodeURIComponent(pathname)));
-  if (p !== dist && !p.startsWith(dist + '/')) return send(res, 403, { error: 'forbidden' });
+  // Stay inside dist/ (separator-independent: Windows paths use backslashes).
+  const rel = relative(dist, p);
+  if (rel.startsWith('..') || isAbsolute(rel)) return send(res, 403, { error: 'forbidden' });
   // Files are served as they are; everything else (folders, unknown paths) gets the app (SPA routing).
   const isFile = await stat(p).then((st) => st.isFile(), () => false);
   if (!isFile) p = join(dist, 'index.html');
