@@ -51,7 +51,8 @@ export class Firehose {
         for (const m of doc.matchAll(/<log\s[^>]*\/>/g)) {
           const v = attrsOf(m[0]).value ?? '';
           logs.push(v);
-          this.log(`firehose: ${v}`);
+          // The programmer confirms every <read>/<program> with this line; keep it out of the log.
+          if (!/^Finished sector address/.test(v)) this.log(`firehose: ${v}`);
         }
         const r = doc.match(/<response\s[^>]*\/>/);
         if (r) {

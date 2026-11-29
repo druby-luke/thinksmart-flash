@@ -23,6 +23,8 @@ interface Config {
   loaderPath: string;
   /** Where downloaded APKs are kept (ks/<ver>, shizuku/<ver>), shared with the skill. */
   apkDir: string;
+  /** Optional: a Markdown log that gets one line per real (not simulated) run. */
+  sessionLog?: string | null;
 }
 
 const expand = (p: string) => resolve(ROOT, p.replace(/^~(?=\/|$)/, homedir()));
@@ -31,7 +33,7 @@ async function loadConfig(): Promise<Config> {
   const base = JSON.parse(await readFile(join(ROOT, 'flashtool.config.json'), 'utf8')) as Config;
   const local = await readFile(join(ROOT, 'flashtool.config.local.json'), 'utf8').then((t) => JSON.parse(t) as Partial<Config>, () => ({}));
   const c = { ...base, ...local };
-  return { ...c, flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: expand(c.simBackupsDir), loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView') };
+  return { ...c, flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: expand(c.simBackupsDir), loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView'), sessionLog: c.sessionLog ? expand(c.sessionLog) : null };
 }
 
 const config = await loadConfig();
@@ -212,10 +214,32 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     await mkdir(dir, { recursive: true });
     const path = join(dir, sim ? `${safeName(tag)}-${stamp}.json` : `flash-summary-${stamp}.json`);
     await writeFile(path, JSON.stringify(report, null, 2));
+    if (!sim && config.sessionLog) await appendFile(config.sessionLog, `${sessionLine(report as Report, path)}\n`).catch((e) => console.warn('session log:', e));
     send(res, 200, { path });
     return true;
   }
   return false;
+}
+
+interface Report {
+  when: string; mode: string; path: string; set: string | null; serial: string | null;
+  verify?: { partition: string; ok: boolean }[] | null; bootSeconds?: number | null;
+  setup?: { id: string; status: string }[] | null; backup?: string | null;
+}
+
+/** One Markdown bullet per real run, in the style of the project's SESSION-LOG.md. */
+function sessionLine(r: Report, reportPath: string): string {
+  const parts: string[] = [];
+  if (r.path === 'flash') {
+    const v = r.verify ?? [];
+    parts.push(`${r.mode} ${r.set ?? '?'}`, v.length ? (v.every((x) => x.ok) ? 'VERIFY OK' : `VERIFY FAILED (${v.filter((x) => !x.ok).map((x) => x.partition).join(', ')})`) : 'not verified');
+    if (r.bootSeconds) parts.push(`boot ${r.bootSeconds} s`);
+  } else parts.push('setup only');
+  if (r.setup?.length) {
+    const failed = r.setup.filter((x) => x.status === 'failed').map((x) => x.id);
+    parts.push(failed.length ? `setup: ${failed.join(', ')} failed` : 'setup verified');
+  }
+  return `- ${r.when.slice(0, 16).replace('T', ' ')} **ThinkSmart Flash** (${r.serial ?? 'unit ?'}): ${parts.join(', ')}. Report: ${reportPath}`;
 }
 
 // ---- static app (production) ----------------------------------------------------------------
@@ -224,15 +248,17 @@ const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javas
 
 async function serveStatic(res: ServerResponse, pathname: string) {
   const dist = join(ROOT, 'dist');
-  let p = normalize(join(dist, pathname));
-  if (!p.startsWith(dist)) return send(res, 403, { error: 'forbidden' });
-  try {
-    if ((await stat(p)).isDirectory()) p = join(p, 'index.html');
-  } catch {
-    p = join(dist, 'index.html');
-  }
-  res.writeHead(200, { 'content-type': TYPES[extname(p)] ?? 'application/octet-stream' });
-  createReadStream(p).pipe(res);
+  let p = normalize(join(dist, decodeURIComponent(pathname)));
+  if (p !== dist && !p.startsWith(dist + '/')) return send(res, 403, { error: 'forbidden' });
+  // Files are served as they are; everything else (folders, unknown paths) gets the app (SPA routing).
+  const isFile = await stat(p).then((st) => st.isFile(), () => false);
+  if (!isFile) p = join(dist, 'index.html');
+  const stream = createReadStream(p);
+  stream.on('error', () => send(res, 404, { error: 'not found (run pnpm build)' }));
+  stream.once('open', () => {
+    res.writeHead(200, { 'content-type': TYPES[extname(p)] ?? 'application/octet-stream' });
+    stream.pipe(res);
+  });
 }
 
 // ---- server -----------------------------------------------------------------------------------

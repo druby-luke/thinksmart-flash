@@ -4,6 +4,7 @@ import { realClock, ScaledClock } from './core/clock.ts';
 import type { ImageSet } from './core/types.ts';
 import { FlashSession } from './flows/session.ts';
 import { BrowserHost, StreamingVerifier } from './host/host.ts';
+import { adbGeneratePublicKey, type AdbPrivateKey } from '@yume-chan/adb';
 import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import { UsbGateway } from './usb/webusb-gateway.ts';
 import { SimGateway } from './sim/device.ts';
@@ -59,6 +60,7 @@ function createRealSession(): FlashSession {
 
 function RealRoot() {
   const session = useMemo(createRealSession, []);
+  if (import.meta.env.DEV) ((window as unknown as Record<string, Record<string, unknown>>).__flashDev ??= {}).session = session;
   return <App session={session} sim={null} />;
 }
 
@@ -83,6 +85,28 @@ function Root() {
 
 const theme = new URLSearchParams(location.search).get('theme');
 if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+
+// Dev builds only (stripped from production): lets the Electron hardware harness (tests/e2e/electron-real.mjs)
+// read this page's ADB public key, so it can be put on a test unit the way "Always allow" would.
+if (import.meta.env.DEV) {
+  const w = window as unknown as Record<string, Record<string, unknown>>;
+  w.__flashDev = {
+    ...w.__flashDev,
+    /** Screen, busy flag, error and the last log lines of the running wizard. */
+    state() {
+      const s = (w.__flashDev!.session as { getSnapshot(): { screen: string; busy: boolean; error: unknown; logs: string[]; attention: unknown; usbPermissionNeeded: unknown } } | undefined)?.getSnapshot();
+      return s ? { screen: s.screen, busy: s.busy, error: s.error, attention: s.attention, perm: s.usbPermissionNeeded, logs: s.logs.slice(-8) } : null;
+    },
+    async adbKeyLine(): Promise<string> {
+      const store = new AdbWebCredentialStore('ThinkSmart Flash');
+      let key: AdbPrivateKey | undefined;
+      for await (const k of store.iterateKeys()) { key = k; break; }
+      key ??= await store.generateKey();
+      const pub = adbGeneratePublicKey(key.buffer);
+      return `${btoa(String.fromCharCode(...pub))} ${key.name ?? 'thinksmart-flash'}`;
+    },
+  };
+}
 
 const params = new URLSearchParams(location.search);
 const simulated = params.get('sim') === '1' || params.has('scenario') || !('usb' in navigator);

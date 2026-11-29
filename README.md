@@ -22,6 +22,7 @@ FLASH_NET=1 pnpm test   # also reads the loader out of the real 1.3 GB Lenovo zi
 pnpm typecheck
 pnpm exec tsx tests/e2e/walkthrough.ts .sim/shots   # simulator: drives the UI in headless Chrome, one screenshot per screen
 pnpm exec tsx tests/e2e/real-mode.ts .sim/shots     # real-device mode: home + the "enter EDL" card
+ANDROID_SERIAL=<serial> pnpm exec electron tests/e2e/electron-real.mjs .sim/electron   # WRITES: the whole wizard on a real test unit via the page's WebUSB
 ```
 
 Real device (Linux): udev rules for 05c6:9008 (`51-edl.rules`) and Android devices (`51-android.rules`)
@@ -46,8 +47,18 @@ switches scenarios: update from b32, clean install from 15.1 (manual EDL), USB c
 two devices, non-stock GPT, wrong loader, untested loader, corrupt image, readback mismatch, unplug while
 writing, no boot.
 
-Paths are in `flashtool.config.json` (override in `flashtool.config.local.json`, not tracked). Simulated
-backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into your real folders.
+Settings are in `flashtool.config.json`; override any of them in `flashtool.config.local.json` (not tracked):
+
+| Key | Default | What |
+|---|---|---|
+| `port` | 8787 | The local server (127.0.0.1 only; it answers only to its own address) |
+| `flashDir` | `~/Projects/lenovothinksmart-android-update-ai/flash` | Image sets (`flash-images-<tag>/` with SHA256SUMS); reports are saved next to them |
+| `backupsDir` | `…/backups` | Backups per unit (also reads the skill's older layout) |
+| `loaderPath` | `~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn` | The Firehose programmer (never bundled; the page can also take the stock zip) |
+| `apkDir` | `~/ThinkSmartView` | Downloaded Kiosk Satellite / Shizuku APKs (`ks/<ver>`, `shizuku/<ver>`), shared with the skill |
+| `sessionLog` | off | A Markdown file that gets one line per real run (e.g. the project's `SESSION-LOG.md`) |
+
+Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into your real folders.
 
 ## Layout
 

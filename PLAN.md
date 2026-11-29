@@ -23,7 +23,10 @@
   - On unit 1: KS 2026.11.37 (118 MB) and Shizuku installed over WebUSB, setup "kiosk + device owner + no lock + animations off" → **everything checks out**.
   - Found: KS doesn't request SCHEDULE_EXACT_ALARM (it uses USE_EXACT_ALARM, granted), so that app-op can't be set and is reported as "not requested"; MANAGE_EXTERNAL_STORAGE always shows `granted=false` in dumpsys even with its app-op allowed (the skill's "grep granted=false prints nothing" doesn't hold on LOS 24); `grep -m1` on dumpsys adds "Broken pipe" to the output; Android stores animation scale 0 as "0.0".
   - Still open for the P5 acceptance: a clean unit ending in kiosk mode (needs someone at the unit to allow USB debugging after the wipe).
-- **Next: P6** (companion-server polish, report + SESSION-LOG line, docs, usability run).
+- **The page itself on hardware** (`tests/e2e/electron-real.mjs`: the real page in Electron's Chromium, which can answer the WebUSB chooser in code): the whole wizard by clicks on unit 1, navigator.usb throughout: ADB → lk2nd → EDL → Sahara → loader → backup found → flash build37 → **VERIFY OK** → reboot → boot 39 s → kiosk setup verified → report saved, 238 s. The page's own ADB key is put on the unit (root adb, = "Always allow") and removed afterwards.
+  - Writes in Chromium run at ~20 MB/s vs ~29 MB/s from node-usb (each 1 MiB payload + ZLP is awaited in turn). To do: keep two payloads in flight.
+- **P6 (partly):** production `pnpm start` from a fresh clone works (found and fixed: a folder URL without index.html crashed the server); optional `sessionLog` (one line per real run); config table in the README. Left: the usability run with someone who didn't build it, a clean install on a fresh unit.
+- **Next:** P6 leftovers (need a person at a unit), P7 update mode, P8 desktop app.
 
 Our own browser tool (Chromium, WebUSB) that:
 1. flashes or updates a Lenovo ThinkSmart View (CD-18781Y) to the **latest LineageOS 24 build from druby-luke** (clean install or keep data), and
