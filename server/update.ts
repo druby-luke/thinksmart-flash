@@ -1,0 +1,320 @@
+// Update mode (PLAN.md §11): the newest tsv-dev on GitHub → an update image set → (the normal wizard) flash.
+//
+// The build runs on the build host through the project's own tools/remote.sh (tsv-builder container), with
+// the settings from its tools/local.env, exactly as build-test.sh does. The build tree is shared with other
+// work, so the job is careful with it:
+//   - refuses while another build runs, or when tracked files in the device tree are modified;
+//   - never moves or resets a branch: it only checks out the target commit detached, and only if needed;
+//   - refuses when the tree has commits that GitHub doesn't (the build tree is ahead);
+//   - never starts a manifest resync (about an hour, rewrites the source tree) on its own.
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync } from 'node:fs';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Commit, Job, Stage, StageId, UpdateStatus } from '../src/core/update.ts';
+
+export type { Commit, Job, Stage, StageId, UpdateStatus };
+
+export interface UpdateConfig {
+  /** GitHub repo of the device tree, e.g. druby-luke/tsv-lineage (public; no token needed). */
+  repo: string;
+  branch: string;
+  /** The project's tools/ folder (remote.sh + local.env). null = building is off. */
+  buildTools: string | null;
+  flashDir: string;
+}
+
+const UA = { 'user-agent': 'thinksmart-flash', accept: 'application/vnd.github+json' };
+
+/** b38: … → build38; anything else gh-<short>. Matches the flash/ naming of build-test.sh. */
+export function tagFor(c: Commit): string {
+  const m = c.subject.match(/^b(\d+)\b/);
+  return m ? `build${m[1]}` : `gh-${c.short}`;
+}
+
+function commitOf(x: { sha: string; html_url: string; commit: { message: string; committer: { date: string } } }): Commit {
+  return { sha: x.sha, short: x.sha.slice(0, 7), subject: x.commit.message.split('\n')[0]!, date: x.commit.committer.date, url: x.html_url };
+}
+
+/** flash/flash-images-<tag>/DEVICE-COMMIT ("ee06d49 b37: …") for every set, newest folder first. */
+async function localSets(flashDir: string): Promise<{ tag: string; short: string; mtime: number }[]> {
+  const out: { tag: string; short: string; mtime: number }[] = [];
+  for (const name of await readdir(flashDir).catch(() => [] as string[])) {
+    if (!name.startsWith('flash-images-')) continue;
+    const line = await readFile(join(flashDir, name, 'DEVICE-COMMIT'), 'utf8').catch(() => '');
+    const short = line.trim().split(/\s+/)[0];
+    if (short && /^[0-9a-f]{7,40}$/.test(short)) out.push({ tag: name.replace(/^flash-images-/, ''), short, mtime: (await stat(join(flashDir, name))).mtimeMs });
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
+let statusCache: { at: number; value: UpdateStatus } | null = null;
+
+export async function updateStatus(cfg: UpdateConfig, fresh = false): Promise<UpdateStatus> {
+  if (!fresh && statusCache && Date.now() - statusCache.at < 60_000) return statusCache.value;
+  const env = cfg.buildTools ? await readLocalEnv(cfg.buildTools) : null;
+  const base: UpdateStatus = {
+    repo: cfg.repo, branch: cfg.branch, head: null, localSet: null, newestLocal: null, commits: [],
+    canBuild: !!(env?.TSV_HOST && env.TSV_RROOT), buildHost: env?.TSV_HOST?.replace(/^[^@]*@/, '') ?? null, error: null,
+  };
+  try {
+    const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${cfg.branch}`, { headers: UA });
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    const head = commitOf(await r.json());
+    const sets = await localSets(cfg.flashDir);
+    const hit = sets.find((s) => head.sha.startsWith(s.short));
+    const newest = sets[0] ?? null;
+    let commits: Commit[] = [];
+    if (newest && !hit) {
+      const c = await fetch(`https://api.github.com/repos/${cfg.repo}/compare/${newest.short}...${head.sha}`, { headers: UA });
+      if (c.ok) {
+        const j = (await c.json()) as { commits: Parameters<typeof commitOf>[0][] };
+        commits = j.commits.map(commitOf).reverse();
+      }
+    }
+    const value = { ...base, head: { ...head, tag: tagFor(head) }, localSet: hit ? hit.tag : null, newestLocal: newest && { tag: newest.tag, short: newest.short }, commits };
+    statusCache = { at: Date.now(), value };
+    return value;
+  } catch (e) {
+    return { ...base, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// ---- build host access (the project's own remote.sh + local.env) ------------------------------------
+
+type Env = Record<string, string>;
+
+/** `export KEY=value` lines of tools/local.env (private, never sent anywhere but ssh). */
+async function readLocalEnv(tools: string): Promise<Env | null> {
+  const text = await readFile(join(tools, 'local.env'), 'utf8').catch(() => null);
+  if (text === null) return null;
+  const env: Env = {};
+  for (const line of text.split('\n')) {
+    const m = line.match(/^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=(.*)$/);
+    if (!m) continue;
+    let v = m[2]!.trim().replace(/^["']|["']$/g, '');
+    const def = v.match(/^\$\{[A-Z_]+:-(.*)\}$/); // ${VAR:-default}
+    if (def) v = def[1]!;
+    env[m[1]!] = v.replace(/^~(?=\/)/, process.env.HOME ?? '~').replace(/\$HOME/g, process.env.HOME ?? '');
+  }
+  return env;
+}
+
+// ---- the build job -------------------------------------------------------------------------------
+
+const STAGES: [StageId, string][] = [
+  ['check', 'Check the build host'], ['fetch', 'Fetch from GitHub'], ['sync', 'Sync level'], ['build', 'Build'],
+  ['images', 'Image set'], ['download', 'Download to flash/'], ['verify', 'Check hashes'],
+];
+
+let job: Job | null = null;
+let child: ChildProcess | null = null;
+const listeners = new Set<(j: Job) => void>();
+
+export const currentJob = () => job;
+export function onJob(l: (j: Job) => void): () => void {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+function emit() {
+  if (job) for (const l of listeners) l(job);
+}
+function stage(id: StageId, patch: Partial<Stage>) {
+  const s = job!.stages.find((x) => x.id === id)!;
+  Object.assign(s, patch);
+  if (patch.status === 'active') s.startedAt = Date.now();
+  if (patch.status && patch.status !== 'active') s.endedAt = Date.now();
+  emit();
+}
+function logLine(l: string) {
+  job!.log.push(l);
+  if (job!.log.length > 300) job!.log.splice(0, job!.log.length - 300);
+  emit();
+}
+
+class JobError extends Error {}
+
+/** Runs a command; resolves with stdout (stderr goes to the log). */
+function run(cmd: string, args: string[], opts: { quiet?: boolean } = {}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    child = p;
+    let out = '';
+    const take = (b: Buffer, isErr: boolean) => {
+      const t = b.toString('utf8');
+      if (!isErr) out += t;
+      if (!opts.quiet || isErr) for (const l of t.split('\n')) if (l.trim()) logLine(l.replace(/\s+$/, ''));
+    };
+    p.stdout.on('data', (b: Buffer) => take(b, false));
+    p.stderr.on('data', (b: Buffer) => take(b, true));
+    p.on('error', reject);
+    p.on('close', (code, signal) => {
+      child = null;
+      if (job?.state === 'cancelled') return reject(new JobError('Stopped by you.'));
+      if (code === 0) resolve(out);
+      else if (code === 255 && /connect to host|Connection (refused|timed out)|No route to host|Could not resolve/i.test(job?.log.slice(-5).join('\n') ?? '')) {
+        reject(new JobError(`The build PC isn't reachable over SSH (${job?.log.at(-1)?.replace(/^ssh: /, '') ?? 'no connection'}). Is it switched on?`));
+      } else reject(new JobError(`${args.at(-1)?.slice(0, 80) ?? cmd} failed (${signal ?? `exit ${code}`})`));
+    });
+  });
+}
+
+export async function startBuild(cfg: UpdateConfig, sha: string, opts: { allowResync?: boolean } = {}): Promise<Job> {
+  if (job?.state === 'running') throw new Error('A build is already running.');
+  if (!cfg.buildTools) throw new Error('No build host is configured.');
+  const env = await readLocalEnv(cfg.buildTools);
+  if (!env?.TSV_HOST || !env.TSV_RROOT) throw new Error(`No TSV_HOST / TSV_RROOT in ${join(cfg.buildTools, 'local.env')}.`);
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Expected a full commit SHA.');
+  const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${sha}`, { headers: UA });
+  if (!r.ok) throw new Error(`${sha.slice(0, 7)} is not on GitHub (${r.status}).`);
+  const commit = commitOf(await r.json());
+  const tag = tagFor(commit);
+  job = {
+    id: `${Date.now()}`, sha, tag, subject: commit.subject, state: 'running', startedAt: Date.now(),
+    stages: STAGES.map(([id, label]) => ({ id, label, status: 'pending', detail: '' })), log: [],
+  };
+  emit();
+  void runJob(cfg, env, commit, tag, !!opts.allowResync).catch(() => undefined);
+  return job;
+}
+
+export function cancelBuild(): boolean {
+  if (job?.state !== 'running') return false;
+  job.state = 'cancelled';
+  job.endedAt = Date.now();
+  child?.kill('SIGTERM');
+  emit();
+  return true;
+}
+
+async function runJob(cfg: UpdateConfig, env: Env, c: Commit, tag: string, allowResync: boolean): Promise<void> {
+  const remote = join(cfg.buildTools!, 'remote.sh');
+  const inBox = (cmd: string, quiet = false) => run('bash', [remote, cmd], { quiet });
+  const onHost = (cmd: string, quiet = false) => run('bash', [remote, '--host', cmd], { quiet });
+  const DEV = 'device/lenovo/thinksmart';
+  const setDir = join(cfg.flashDir, `flash-images-${tag}`);
+  const rroot = env.TSV_RROOT!;
+  job!.logPath = `${env.TSV_HOST}:${rroot}/work/${tag}.log`;
+  let current: StageId = 'check';
+  const begin = (id: StageId, detail = '') => { current = id; stage(id, { status: 'active', detail }); };
+  try {
+    // 1. check
+    begin('check', 'other builds, device tree state');
+    if (existsSync(join(setDir, 'SHA256SUMS'))) {
+      const dc = await readFile(join(setDir, 'DEVICE-COMMIT'), 'utf8').catch(() => '');
+      if (dc.startsWith(c.short)) {
+        stage('check', { status: 'done', detail: `flash-images-${tag} is already in flash/` });
+        for (const id of ['fetch', 'sync', 'build', 'images', 'download'] as StageId[]) stage(id, { status: 'skipped', detail: 'already built' });
+        current = 'verify';
+        await verifySet(setDir, c.short);
+        return finish();
+      }
+      throw new JobError(`flash/flash-images-${tag} exists but was built from ${dc.split(' ')[0] || 'another commit'}. Rename or remove it first.`);
+    }
+    const busy = (await onHost(`pgrep -af 'soong_ui|[n]inja -f|repo sync' | head -3 || true`, true)).trim();
+    if (busy) throw new JobError(`Another build is running on the build host:\n${busy}`);
+    const st = await inBox(`cd ${DEV} && echo "HEAD=$(git rev-parse HEAD)" && git status --porcelain --untracked-files=no | sed 's/^/DIRTY /' && { test -e /work/flash-images-${tag}/DEVICE-COMMIT && echo "REMOTESET=$(cat /work/flash-images-${tag}/DEVICE-COMMIT)" || true; }`, true);
+    const head = st.match(/^HEAD=([0-9a-f]{40})/m)?.[1];
+    if (!head) throw new JobError('Could not read the device tree on the build host.');
+    const dirty = [...st.matchAll(/^DIRTY (.*)$/gm)].map((m) => m[1]!.trim());
+    if (dirty.length) throw new JobError(`The device tree on the build host has uncommitted changes (${dirty.slice(0, 3).join(', ')}${dirty.length > 3 ? ', …' : ''}). Commit or stash them first.`);
+    const remoteSet = st.match(/^REMOTESET=(\S+)/m)?.[1];
+    if (remoteSet && !c.sha.startsWith(remoteSet)) throw new JobError(`/work/flash-images-${tag} on the build host was built from ${remoteSet}. Rename it first.`);
+    stage('check', { status: 'done', detail: `idle · device tree at ${head.slice(0, 7)}, clean${remoteSet ? ` · flash-images-${tag} already built there` : ''}` });
+
+    if (remoteSet) {
+      for (const id of ['fetch', 'sync', 'build', 'images'] as StageId[]) stage(id, { status: 'skipped', detail: 'already built on the build host' });
+    } else {
+      // 2. fetch (no remote is added: the tree's origin may be upstream)
+      begin('fetch', `${cfg.repo} ${cfg.branch}`);
+      const f = await inBox(`cd ${DEV} && git fetch -q https://github.com/${cfg.repo}.git ${cfg.branch} && git cat-file -e ${c.sha}^{commit} && { git merge-base --is-ancestor HEAD ${c.sha} && echo FF || echo NOTFF; }`, true);
+      if (head !== c.sha && !/^FF$/m.test(f)) {
+        throw new JobError(`The build tree (${head.slice(0, 7)}) has commits that ${c.short} doesn't. Push them to GitHub or check out ${c.short} by hand; the tool won't move it.`);
+      }
+      stage('fetch', { status: 'done', detail: head === c.sha ? 'tree already at this commit' : `${c.short} fetched, fast-forward` });
+
+      // 3. sync level from the diff
+      begin('sync', 'manifest and patch changes');
+      const changed = head === c.sha ? '' : await inBox(`cd ${DEV} && git diff --name-only ${head} ${c.sha}`, true);
+      const files = changed.split('\n').filter(Boolean);
+      const manifest = files.some((x) => x.startsWith('manifests/'));
+      const patches = files.some((x) => x.startsWith('patches/'));
+      if (manifest && !allowResync) {
+        throw new JobError('The manifest changed: this build needs a full resync (resync-upstream.sh, about an hour, rewrites the source tree). Start it with "Allow resync", or run it by hand.');
+      }
+      if (head !== c.sha) await inBox(`cd ${DEV} && git checkout -q --detach ${c.sha} && git log --oneline -1`);
+      if (manifest) {
+        logLine('resync-upstream.sh (long)…');
+        await inBox('bash /work/tools/resync-upstream.sh');
+        stage('sync', { status: 'done', detail: 'full resync (manifest changed)' });
+      } else if (patches) {
+        await inBox(`set -e; for p in $(find ${DEV}/patches -name '*.patch' -exec dirname {} \\; | sort -u | sed "s#^${DEV}/patches/##"); do [ -e "$p/.git" ] || continue; git -C "$p" reset -q --hard && git -C "$p" clean -fdq && echo "reset $p"; done; bash ${DEV}/tools/apply-patches.sh /android`);
+        stage('sync', { status: 'done', detail: 'patch queues re-applied' });
+      } else {
+        stage('sync', { status: files.length ? 'done' : 'skipped', detail: files.length ? `${files.length} files changed, no resync needed` : 'nothing changed' });
+      }
+
+      // 4. build, with the ninja progress from the log on the build host
+      begin('build', 'm bootimage recoveryimage systemimage vendorimage');
+      const poll = setInterval(() => {
+        void run('bash', [remote, '--host', `tail -c 400 ${rroot}/work/${tag}.log 2>/dev/null | tr '\\r' '\\n' | grep -v '^$' | tail -1`], { quiet: true })
+          .then((t) => { const l = t.trim(); if (l && job?.state === 'running') stage('build', { detail: l.slice(0, 160) }); }, () => undefined);
+      }, 15_000);
+      try {
+        await inBox(`source build/envsetup.sh >/dev/null && lunch lineage_thinksmart cp2a userdebug >/dev/null && m -j8 bootimage recoveryimage systemimage vendorimage > /work/${tag}.log 2>&1; e=$?; tail -3 /work/${tag}.log; exit $e`);
+      } finally {
+        clearInterval(poll);
+      }
+      stage('build', { status: 'done', detail: 'build OK' });
+
+      // 5. image set (update: boot, system, vendor)
+      begin('images', `make-flash-images.sh ${tag} update`);
+      await inBox(`bash /work/tools/make-flash-images.sh ${tag} update`);
+      stage('images', { status: 'done', detail: `/work/flash-images-${tag}` });
+    }
+
+    // 6. download
+    begin('download', `→ flash/flash-images-${tag}`);
+    const ssh = `ssh -i ${env.TSV_KEY ?? `${process.env.HOME}/.ssh/id_ed25519`} -o BatchMode=yes`;
+    await run('rsync', ['-a', '-e', ssh, `${env.TSV_HOST}:${rroot}/work/flash-images-${tag}/`, `${setDir}/`]);
+    stage('download', { status: 'done', detail: `flash/flash-images-${tag}` });
+
+    // 7. hashes
+    current = 'verify';
+    await verifySet(setDir, c.short);
+    finish();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (job!.state !== 'cancelled') {
+      job!.state = 'failed';
+      job!.error = msg;
+      job!.endedAt = Date.now();
+    }
+    stage(current, { status: 'failed', detail: msg.split('\n')[0]!.slice(0, 200) });
+  }
+
+  async function verifySet(dir: string, short: string) {
+    stage('verify', { status: 'active', detail: 'SHA256SUMS, DEVICE-COMMIT' });
+    const sums = await readFile(join(dir, 'SHA256SUMS'), 'utf8');
+    for (const line of sums.split('\n')) {
+      const m = line.match(/^([0-9a-f]{64})\s+\*?(\S+)$/);
+      if (!m) continue;
+      const h = createHash('sha256');
+      for await (const b of createReadStream(join(dir, m[2]!), { highWaterMark: 4 << 20 })) h.update(b as Buffer);
+      if (h.digest('hex') !== m[1]) throw new JobError(`${m[2]} doesn't match SHA256SUMS.`);
+    }
+    const dc = await readFile(join(dir, 'DEVICE-COMMIT'), 'utf8');
+    if (!dc.startsWith(short)) throw new JobError(`DEVICE-COMMIT says ${dc.split(' ')[0]}, expected ${short}.`);
+    if (existsSync(join(dir, 'userdata-wipe.img'))) throw new JobError('This is a clean set; update mode expects an update set.');
+    stage('verify', { status: 'done', detail: 'all files match SHA256SUMS' });
+  }
+
+  function finish() {
+    job!.state = 'done';
+    job!.endedAt = Date.now();
+    statusCache = null;
+    emit();
+  }
+}

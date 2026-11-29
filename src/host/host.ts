@@ -3,6 +3,7 @@
 
 import { FlashError } from '../core/errors.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
+import type { Job, UpdateStatus } from '../core/update.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hashBytes, readableChunks, toHex, type ByteSource } from '../image/stream.ts';
 
@@ -31,7 +32,7 @@ export interface BackupWriter {
 
 export type ApkKey = 'kiosk-satellite' | 'shizuku';
 
-export type SettingKey = 'flashDir' | 'backupsDir' | 'loaderPath' | 'apkDir' | 'sessionLog';
+export type SettingKey = 'flashDir' | 'backupsDir' | 'loaderPath' | 'apkDir' | 'sessionLog' | 'updateRepo' | 'updateBranch' | 'buildTools';
 export type Settings = Record<SettingKey, string | null> & { configFile: string };
 
 export interface ApkRelease {
@@ -46,6 +47,12 @@ export interface Host {
   listSets(): Promise<ImageSet[]>;
   getLoader(): Promise<LoaderInfo | null>;
   getLoaderBytes(info: LoaderInfo): Promise<Uint8Array>;
+  /** Update mode: newest tsv-dev on GitHub vs. the local sets, and the build job. */
+  updateStatus?(fresh?: boolean): Promise<UpdateStatus>;
+  startBuild?(sha: string, allowResync?: boolean): Promise<void>;
+  cancelBuild?(): Promise<void>;
+  /** Calls back with the job on every change (null = none yet); returns a stop function. */
+  watchBuild?(cb: (job: Job | null) => void): () => void;
   /** Folders and files the tool uses (settings screen). */
   getSettings?(): Promise<Settings>;
   saveSettings?(patch: Partial<Record<SettingKey, string | null>>): Promise<void>;
@@ -77,6 +84,26 @@ export class BrowserHost implements Host {
 
   setLoaderOverride(loader: { info: LoaderInfo; bytes: Uint8Array } | null) {
     this.override = loader;
+  }
+
+  updateStatus(fresh = false): Promise<UpdateStatus> {
+    return this.json<UpdateStatus>(`/api/update/status${fresh ? '?fresh=1' : ''}`);
+  }
+
+  async startBuild(sha: string, allowResync = false): Promise<void> {
+    const r = await fetch(`/api/update/build${this.q()}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sha, allowResync }) });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `build: ${r.status}`);
+  }
+
+  async cancelBuild(): Promise<void> {
+    await fetch('/api/update/cancel', { method: 'POST' });
+  }
+
+  watchBuild(cb: (job: Job | null) => void): () => void {
+    // Server-sent events; EventSource reconnects by itself (e.g. after a server restart).
+    const es = new EventSource('/api/update/events');
+    es.onmessage = (e) => cb(JSON.parse(e.data as string) as Job | null);
+    return () => es.close();
   }
 
   getSettings(): Promise<Settings> {

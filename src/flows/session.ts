@@ -407,6 +407,11 @@ export class FlashSession {
     this.set({ error: null });
   }
 
+  /** The host, for parts of the UI that talk to it directly (update card). */
+  get host(): Host {
+    return this.deps.host;
+  }
+
   getSettings() {
     if (!this.deps.host.getSettings) return Promise.reject(new Error('Settings are not available here.'));
     return this.deps.host.getSettings();

@@ -7,6 +7,7 @@ import type { SettingKey, Settings } from '../host/host.ts';
 import { PRESETS, type AnimationScale, type SetupOptions } from '../flows/setup.ts';
 import { bytes, eta, shortHash } from './format.ts';
 import { CheckCircle, Lock, Shield } from './icons.tsx';
+import { UpdateCard } from './UpdateCard.tsx';
 import { AllowUsbDebuggingCard, Bar, EnterEdlCard, LoaderLine, PartitionRow, UsbPermissionCard, ScreenHeader, TaskIcon, TaskList, UsbDebuggingCard } from './parts.tsx';
 
 interface P {
@@ -27,6 +28,7 @@ export function Home({ s, session }: P) {
         <h1>ThinkSmart Flash</h1>
         <p className="muted">Install or update LineageOS 24 on a Lenovo ThinkSmart View CD-18781Y, then set up Kiosk Satellite.</p>
       </div>
+      {!session.isSimulated && <UpdateCard s={s} session={session} />}
       <section aria-labelledby="latest" className="card stack" style={{ gap: 18 }}>
         <div className="row">
           <h2 id="latest">Newest build</h2>
@@ -468,6 +470,9 @@ const SETTING_FIELDS: { key: SettingKey; label: string; hint: string; optional?:
   { key: 'loaderPath', label: 'Firehose loader', hint: 'prog_emmc_firehose_8953_ddr.mbn from the Lenovo stock package. Picking the stock zip on the start screen saves it here.' },
   { key: 'apkDir', label: 'Downloads folder', hint: 'Kiosk Satellite and Shizuku APKs, checked against their published hashes.' },
   { key: 'sessionLog', label: 'Session log (optional)', hint: 'A Markdown file that gets one line per real run.', optional: true },
+  { key: 'updateRepo', label: 'Update mode: GitHub repo', hint: 'The device tree, e.g. druby-luke/tsv-lineage.' },
+  { key: 'updateBranch', label: 'Update mode: branch', hint: 'The branch whose newest commit the start screen offers, e.g. tsv-dev.' },
+  { key: 'buildTools', label: 'Update mode: build tools (optional)', hint: 'The project’s tools/ folder with remote.sh and local.env (build PC over SSH). Empty = building is off.', optional: true },
 ];
 
 export function SettingsScreen({ session }: P) {

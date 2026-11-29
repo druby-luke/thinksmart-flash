@@ -4,5 +4,8 @@
   "backupsDir": "~/Projects/lenovothinksmart-android-update-ai/backups",
   "simBackupsDir": ".sim/backups",
   "loaderPath": "~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn",
-  "apkDir": "~/ThinkSmartView"
+  "apkDir": "~/ThinkSmartView",
+  "updateRepo": "druby-luke/tsv-lineage",
+  "updateBranch": "tsv-dev",
+  "buildTools": "~/Projects/lenovothinksmart-android-update-ai/tools"
 }

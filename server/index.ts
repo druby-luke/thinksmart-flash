@@ -11,6 +11,7 @@ import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from
 import type { BackupSummary } from '../src/host/host.ts';
 import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
+import { cancelBuild, currentJob, onJob, startBuild, updateStatus } from './update.ts';
 
 /** Where the app's own files live: dist/ (the built page), and the default config next to it. */
 let ROOT = '';
@@ -27,10 +28,14 @@ export interface Config {
   apkDir: string;
   /** Optional: a Markdown log that gets one line per real (not simulated) run. */
   sessionLog?: string | null;
+  /** Update mode: the device tree on GitHub and the project's tools/ folder (remote.sh + local.env). */
+  updateRepo?: string;
+  updateBranch?: string;
+  buildTools?: string | null;
 }
 
 /** Keys a person may change from the settings screen. */
-export const EDITABLE = ['flashDir', 'backupsDir', 'loaderPath', 'apkDir', 'sessionLog'] as const;
+export const EDITABLE = ['flashDir', 'backupsDir', 'loaderPath', 'apkDir', 'sessionLog', 'updateRepo', 'updateBranch', 'buildTools'] as const;
 
 export interface ServerOptions {
   /** The folder with dist/ (the built page) and, in browser mode, flashtool.config.json. */
@@ -55,6 +60,7 @@ async function loadConfig(): Promise<Config> {
     ...c, port: OPTS.port ?? c.port ?? 8787,
     flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: join(OPTS.simDir, 'backups'),
     loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView'), sessionLog: c.sessionLog ? expand(c.sessionLog) : null,
+    updateRepo: c.updateRepo ?? 'druby-luke/tsv-lineage', updateBranch: c.updateBranch ?? 'tsv-dev', buildTools: c.buildTools ? expand(c.buildTools) : null,
   };
 }
 
@@ -141,6 +147,32 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     });
     createReadStream(path, { start, end, highWaterMark: 4 << 20 }).pipe(res);
     return true;
+  }
+  // ---- update mode (PLAN.md §11)
+  if (parts[1] === 'update') {
+    const ucfg = { repo: config.updateRepo!, branch: config.updateBranch!, buildTools: config.buildTools ?? null, flashDir: config.flashDir };
+    if (req.method === 'GET' && parts[2] === 'status') return send(res, 200, await updateStatus(ucfg, url.searchParams.get('fresh') === '1')), true;
+    if (req.method === 'GET' && parts[2] === 'job') return send(res, 200, currentJob()), true;
+    if (req.method === 'GET' && parts[2] === 'events') {
+      // Server-sent events: the job's state on every change; the page reattaches after a reload.
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      const push = (j: unknown) => res.write(`data: ${JSON.stringify(j)}\n\n`);
+      push(currentJob());
+      const off = onJob(push);
+      const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+      req.on('close', () => { off(); clearInterval(ping); });
+      return true;
+    }
+    if (req.method === 'POST' && parts[2] === 'build') {
+      if (sim) return send(res, 403, { error: 'The simulator never builds.' }), true;
+      const { sha, allowResync } = await body<{ sha: string; allowResync?: boolean }>(req);
+      try {
+        return send(res, 200, await startBuild(ucfg, sha, { allowResync })), true;
+      } catch (e) {
+        return send(res, 409, { error: e instanceof Error ? e.message : String(e) }), true;
+      }
+    }
+    if (req.method === 'POST' && parts[2] === 'cancel') return send(res, 200, { cancelled: cancelBuild() }), true;
   }
   if (req.method === 'GET' && url.pathname === '/api/sets') {
     send(res, 200, await listSets(config.flashDir));

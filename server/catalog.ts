@@ -56,6 +56,12 @@ export async function listSets(flashDir: string): Promise<ImageSet[]> {
     const commitLine = (await text(join(dir, 'DEVICE-COMMIT')))?.trim() ?? '';
     const cm = commitLine.match(/^([0-9a-f]{7,40})\s+(.*)$/);
     const summary = await text(join(dir, 'flash-summary.txt'));
+    // Reports of this tool: flash-summary-<time>.json with every partition verified and a boot.
+    let toolVerified = false;
+    for (const f of (await readdir(dir).catch(() => [] as string[])).filter((n) => /^flash-summary-.*\.json$/.test(n))) {
+      const r = JSON.parse((await text(join(dir, f))) ?? 'null') as { simulated?: boolean; verify?: { ok: boolean }[] | null; bootSeconds?: number | null } | null;
+      if (r && !r.simulated && r.verify?.length && r.verify.every((v) => v.ok) && r.bootSeconds) { toolVerified = true; break; }
+    }
     const build = name.match(/build(\d+)/);
     sets.push({
       tag: name,
@@ -63,7 +69,7 @@ export async function listSets(flashDir: string): Promise<ImageSet[]> {
       kind: files.some((f) => f.name === 'userdata-wipe.img') ? 'clean' : 'update',
       commit: cm ? { sha: cm[1]!, subject: cm[2]! } : null,
       files,
-      verifiedOnTestUnit: !!summary && /^VERIFY OK$/m.test(summary),
+      verifiedOnTestUnit: (!!summary && /^VERIFY OK$/m.test(summary)) || toolVerified,
       modified: st.mtime.toISOString(),
     });
   }

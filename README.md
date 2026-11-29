@@ -17,6 +17,9 @@ partitions, and reads every byte back before it lets the device reboot.
 - **One-click update** of a ThinkSmart View that already runs LineageOS 24: the tool reboots it into EDL by
   itself (ADB → lk2nd fastboot → EDL), flashes system, vendor and boot, verifies and boots it again. Data,
   Wi-Fi and Kiosk Satellite stay. About 4 minutes.
+- **Update mode for developers**: the start screen shows the newest commit of your LineageOS device tree on
+  GitHub, builds it on your build PC over SSH with one click (live progress, safe with a shared build tree), and
+  then updates a ThinkSmart with the result.
 - **Clean install** from stock Lenovo firmware or LineageOS 15.1 (enter EDL with the volume buttons; the tool
   shows how).
 - **Verified backup first.** Before anything is written, the unit-specific partitions (persist, modem data,
@@ -149,6 +152,7 @@ FLASH_NET=1 pnpm test   # also reads the loader out of the real 1.3 GB Lenovo zi
 pnpm typecheck
 pnpm exec tsx tests/e2e/walkthrough.ts .sim/shots   # simulator: drives the UI in headless Chrome, one screenshot per screen
 pnpm exec tsx tests/e2e/real-mode.ts .sim/shots     # real-device mode: home + the "enter EDL" card
+pnpm exec tsx tests/e2e/update-card.ts .sim/shots   # update mode card states with a mocked API
 ANDROID_SERIAL=<serial> pnpm exec electron tests/e2e/electron-real.mjs .sim/electron   # WRITES: the whole wizard on a real test unit via the page's WebUSB
 ```
 
@@ -184,6 +188,8 @@ Settings are in `flashtool.config.json`; override any of them in `flashtool.conf
 | `loaderPath` | `~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn` | The Firehose programmer (never bundled; the page can also take the stock zip) |
 | `apkDir` | `~/ThinkSmartView` | Downloaded Kiosk Satellite / Shizuku APKs (`ks/<ver>`, `shizuku/<ver>`), shared with the skill |
 | `sessionLog` | off | A Markdown file that gets one line per real run (e.g. the project's `SESSION-LOG.md`) |
+| `updateRepo`, `updateBranch` | `druby-luke/tsv-lineage`, `tsv-dev` | Update mode: the device tree whose newest commit is offered |
+| `buildTools` | the project's `tools/` | Update mode: folder with `remote.sh` + `local.env` (build PC over SSH); empty = no building |
 
 Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into your real folders.
 
