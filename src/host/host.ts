@@ -33,7 +33,7 @@ export interface BackupWriter {
 
 export type ApkKey = 'kiosk-satellite' | 'shizuku';
 
-export type SettingKey = 'flashDir' | 'backupsDir' | 'loaderPath' | 'apkDir' | 'sessionLog' | 'updateRepo' | 'updateBranch' | 'buildTools';
+export type SettingKey = 'flashDir' | 'backupsDir' | 'loaderPath' | 'apkDir' | 'sessionLog' | 'updateRepo' | 'updateBranch' | 'buildTools' | 'releaseRepo';
 export type Settings = Record<SettingKey, string | null> & { configFile: string };
 
 export interface ApkRelease {
@@ -52,6 +52,8 @@ export interface Host {
   updateStatus?(fresh?: boolean): Promise<UpdateStatus>;
   startBuild?(sha: string, allowResync?: boolean): Promise<void>;
   cancelBuild?(): Promise<void>;
+  /** Release source: download the newest image-set release into flash/ (a job, like a build). */
+  startDownload?(): Promise<void>;
   /** Calls back with the job on every change (null = none yet); returns a stop function. */
   watchBuild?(cb: (job: Job | null) => void): () => void;
   /** The units registry (units.json): names, roles, installed builds. */
@@ -98,6 +100,11 @@ export class BrowserHost implements Host {
   async startBuild(sha: string, allowResync = false): Promise<void> {
     const r = await fetch(`/api/update/build${this.q()}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sha, allowResync }) });
     if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `build: ${r.status}`);
+  }
+
+  async startDownload(): Promise<void> {
+    const r = await fetch(`/api/update/download${this.q()}`, { method: 'POST' });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `download: ${r.status}`);
   }
 
   async cancelBuild(): Promise<void> {

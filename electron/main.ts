@@ -33,6 +33,8 @@ function defaults(): Partial<Config> {
     backupsDir: join(base, 'backups'),
     loaderPath: existsSync(legacyLoader) ? legacyLoader : join(base, 'loader/prog_emmc_firehose_8953_ddr.mbn'),
     apkDir: join(base, 'downloads'),
+    // Without a build PC, new builds come from the image-set releases.
+    releaseRepo: 'druby-luke/thinksmart-view-lineageos24',
   };
 }
 

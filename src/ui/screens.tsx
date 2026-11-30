@@ -485,6 +485,7 @@ const SETTING_FIELDS: { key: SettingKey; label: string; hint: string; optional?:
   { key: 'sessionLog', label: 'Session log (optional)', hint: 'A Markdown file that gets one line per real run.', optional: true },
   { key: 'updateRepo', label: 'Update mode: GitHub repo', hint: 'The device tree, e.g. druby-luke/tsv-lineage.' },
   { key: 'updateBranch', label: 'Update mode: branch', hint: 'The branch whose newest commit the start screen offers, e.g. tsv-dev.' },
+  { key: 'releaseRepo', label: 'Update mode: release repo (optional)', hint: 'GitHub repo whose releases are image sets (made with scripts/publish-release.sh). For PCs without a build PC.', optional: true },
   { key: 'buildTools', label: 'Update mode: build tools (optional)', hint: 'The project’s tools/ folder with remote.sh and local.env (build PC over SSH). Empty = building is off.', optional: true },
 ];
 

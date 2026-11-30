@@ -11,7 +11,7 @@ import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from
 import type { BackupSummary } from '../src/host/host.ts';
 import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
-import { cancelBuild, currentJob, onJob, startBuild, updateStatus } from './update.ts';
+import { cancelBuild, currentJob, onJob, startBuild, startDownload, updateStatus } from './update.ts';
 import { listUnits, recordInstall, updateUnit } from './units.ts';
 
 /** Where the app's own files live: dist/ (the built page), and the default config next to it. */
@@ -33,10 +33,12 @@ export interface Config {
   updateRepo?: string;
   updateBranch?: string;
   buildTools?: string | null;
+  /** Update mode, release source: GitHub repo whose releases are image sets. */
+  releaseRepo?: string | null;
 }
 
 /** Keys a person may change from the settings screen. */
-export const EDITABLE = ['flashDir', 'backupsDir', 'loaderPath', 'apkDir', 'sessionLog', 'updateRepo', 'updateBranch', 'buildTools'] as const;
+export const EDITABLE = ['flashDir', 'backupsDir', 'loaderPath', 'apkDir', 'sessionLog', 'updateRepo', 'updateBranch', 'buildTools', 'releaseRepo'] as const;
 
 export interface ServerOptions {
   /** The folder with dist/ (the built page) and, in browser mode, flashtool.config.json. */
@@ -61,7 +63,7 @@ async function loadConfig(): Promise<Config> {
     ...c, port: OPTS.port ?? c.port ?? 8787,
     flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: join(OPTS.simDir, 'backups'),
     loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView'), sessionLog: c.sessionLog ? expand(c.sessionLog) : null,
-    updateRepo: c.updateRepo ?? 'druby-luke/tsv-lineage', updateBranch: c.updateBranch ?? 'tsv-dev', buildTools: c.buildTools ? expand(c.buildTools) : null,
+    updateRepo: c.updateRepo ?? 'druby-luke/tsv-lineage', updateBranch: c.updateBranch ?? 'tsv-dev', buildTools: c.buildTools ? expand(c.buildTools) : null, releaseRepo: c.releaseRepo ?? null,
   };
 }
 
@@ -162,7 +164,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   }
   // ---- update mode (PLAN.md §11)
   if (parts[1] === 'update') {
-    const ucfg = { repo: config.updateRepo!, branch: config.updateBranch!, buildTools: config.buildTools ?? null, flashDir: config.flashDir };
+    const ucfg = { repo: config.updateRepo!, branch: config.updateBranch!, buildTools: config.buildTools ?? null, flashDir: config.flashDir, releaseRepo: config.releaseRepo ?? null };
     if (req.method === 'GET' && parts[2] === 'status') return send(res, 200, await updateStatus(ucfg, url.searchParams.get('fresh') === '1')), true;
     if (req.method === 'GET' && parts[2] === 'job') return send(res, 200, currentJob()), true;
     if (req.method === 'GET' && parts[2] === 'events') {
@@ -180,6 +182,15 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       const { sha, allowResync } = await body<{ sha: string; allowResync?: boolean }>(req);
       try {
         return send(res, 200, await startBuild(ucfg, sha, { allowResync })), true;
+      } catch (e) {
+        return send(res, 409, { error: e instanceof Error ? e.message : String(e) }), true;
+      }
+    }
+    if (req.method === 'POST' && parts[2] === 'download') {
+      if (sim) return send(res, 403, { error: 'The simulator never downloads image sets.' }), true;
+      if (!ucfg.releaseRepo) return send(res, 409, { error: 'No release repo configured.' }), true;
+      try {
+        return send(res, 200, await startDownload({ ...ucfg, releaseRepo: ucfg.releaseRepo })), true;
       } catch (e) {
         return send(res, 409, { error: e instanceof Error ? e.message : String(e) }), true;
       }

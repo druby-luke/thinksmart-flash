@@ -24,6 +24,8 @@ export interface UpdateConfig {
   /** The project's tools/ folder (remote.sh + local.env). null = building is off. */
   buildTools: string | null;
   flashDir: string;
+  /** Image sets as GitHub releases (scripts/publish-release.sh); null = off. */
+  releaseRepo?: string | null;
 }
 
 const UA = { 'user-agent': 'thinksmart-flash', accept: 'application/vnd.github+json' };
@@ -58,7 +60,19 @@ export async function updateStatus(cfg: UpdateConfig, fresh = false): Promise<Up
   const base: UpdateStatus = {
     repo: cfg.repo, branch: cfg.branch, head: null, localSet: null, newestLocal: null, commits: [],
     canBuild: !!(env?.TSV_HOST && env.TSV_RROOT), buildHost: env?.TSV_HOST?.replace(/^[^@]*@/, '') ?? null, error: null,
+    release: null, releaseRepo: cfg.releaseRepo ?? null, releaseError: null,
   };
+  if (cfg.releaseRepo) {
+    try {
+      const rel = await latestReleaseSet(cfg.releaseRepo);
+      base.release = rel && {
+        tag: rel.tag, name: rel.name, publishedAt: rel.publishedAt, url: rel.url, bytes: rel.bytes,
+        local: existsSync(join(cfg.flashDir, `flash-images-${rel.tag}`, 'SHA256SUMS')),
+      };
+    } catch (e) {
+      base.releaseError = e instanceof Error ? e.message : String(e);
+    }
+  }
   try {
     const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${cfg.branch}`, { headers: UA });
     if (!r.ok) throw new Error(`GitHub ${r.status}`);
@@ -316,5 +330,123 @@ async function runJob(cfg: UpdateConfig, env: Env, c: Commit, tag: string, allow
     job!.endedAt = Date.now();
     statusCache = null;
     emit();
+  }
+}
+
+// ---- the release source (PLAN.md §5, §12): image sets as GitHub releases, for PCs without a build host --------
+//
+// One release per set: tag = the set name (build37, build15-clean), assets = the files of flash/flash-images-<tag>/
+// as they are (boot.img, system.img, vendor.img, [wipe images, EXPANDED.tsv], SHA256SUMS, DEVICE-COMMIT).
+// scripts/publish-release.sh makes them. Downloads are checked against SHA256SUMS before the set appears in flash/.
+
+export interface ReleaseSet { tag: string; name: string; publishedAt: string; url: string; bytes: number; assets: { name: string; size: number; url: string }[] }
+
+let ghToken: string | null | undefined;
+/** GITHUB_TOKEN, else the local `gh` login (only for private release repos; sent to api.github.com only). */
+async function token(): Promise<string | null> {
+  if (ghToken !== undefined) return ghToken;
+  ghToken = process.env.GITHUB_TOKEN ?? null;
+  if (!ghToken) {
+    ghToken = await new Promise<string | null>((res) => {
+      const p = spawn('gh', ['auth', 'token'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = '';
+      p.stdout.on('data', (b: Buffer) => (out += b.toString()));
+      p.on('error', () => res(null));
+      p.on('close', (code) => res(code === 0 && out.trim() ? out.trim() : null));
+    });
+  }
+  return ghToken;
+}
+
+async function gh(path: string): Promise<Response> {
+  const t = await token();
+  return fetch(`https://api.github.com${path}`, { headers: { ...UA, ...(t ? { authorization: `Bearer ${t}` } : {}) } });
+}
+
+/** The newest release that looks like an image set (has SHA256SUMS and boot.img). */
+export async function latestReleaseSet(repo: string): Promise<ReleaseSet | null> {
+  const r = await gh(`/repos/${repo}/releases?per_page=10`);
+  if (!r.ok) throw new Error(r.status === 404 ? `${repo}: no access or no releases` : `GitHub ${r.status}`);
+  const list = (await r.json()) as { tag_name: string; name: string | null; published_at: string; html_url: string; draft: boolean; assets: { name: string; size: number; url: string }[] }[];
+  for (const rel of list) {
+    if (rel.draft || !/^[A-Za-z0-9._-]+$/.test(rel.tag_name)) continue;
+    const names = rel.assets.map((a) => a.name);
+    if (!names.includes('SHA256SUMS') || !names.includes('boot.img')) continue;
+    return {
+      tag: rel.tag_name, name: rel.name ?? rel.tag_name, publishedAt: rel.published_at, url: rel.html_url,
+      bytes: rel.assets.reduce((n, a) => n + a.size, 0), assets: rel.assets.map((a) => ({ name: a.name, size: a.size, url: a.url })),
+    };
+  }
+  return null;
+}
+
+export async function startDownload(cfg: UpdateConfig & { releaseRepo: string }): Promise<Job> {
+  if (job?.state === 'running') throw new Error('A build or download is already running.');
+  const rel = await latestReleaseSet(cfg.releaseRepo);
+  if (!rel) throw new Error(`No image set release in ${cfg.releaseRepo}.`);
+  const setDir = join(cfg.flashDir, `flash-images-${rel.tag}`);
+  if (existsSync(join(setDir, 'SHA256SUMS'))) throw new Error(`flash/flash-images-${rel.tag} already exists.`);
+  job = {
+    id: `${Date.now()}`, sha: '', tag: rel.tag, subject: rel.name, state: 'running', startedAt: Date.now(),
+    stages: ([['download', `Download from ${cfg.releaseRepo}`], ['verify', 'Check hashes']] as [StageId, string][]).map(([id, label]) => ({ id, label, status: 'pending', detail: '' })),
+    log: [],
+  };
+  emit();
+  void runDownload(rel, setDir).catch(() => undefined);
+  return job;
+}
+
+async function runDownload(rel: ReleaseSet, setDir: string): Promise<void> {
+  const { mkdir, rename, rm } = await import('node:fs/promises');
+  const { createWriteStream } = await import('node:fs');
+  const part = `${setDir}.part`;
+  let current: StageId = 'download';
+  try {
+    stage('download', { status: 'active', detail: `${rel.assets.length} files · ${(rel.bytes / 1e9).toFixed(2)} GB` });
+    await rm(part, { recursive: true, force: true });
+    await mkdir(part, { recursive: true });
+    const t = await token();
+    let done = 0;
+    let lastEmit = 0;
+    for (const a of rel.assets) {
+      if (!/^[A-Za-z0-9._-]+$/.test(a.name)) throw new JobError(`Odd file name in the release: ${a.name}`);
+      // The asset API URL with octet-stream redirects to the storage CDN (works for private repos with a token).
+      const r = await fetch(a.url, { headers: { 'user-agent': UA['user-agent'], accept: 'application/octet-stream', ...(t ? { authorization: `Bearer ${t}` } : {}) } });
+      if (!r.ok || !r.body) throw new JobError(`${a.name}: HTTP ${r.status}`);
+      const out = createWriteStream(join(part, a.name));
+      for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+        if (job?.state === 'cancelled') { out.destroy(); throw new JobError('Stopped by you.'); }
+        if (!out.write(chunk)) await new Promise((res) => out.once('drain', res));
+        done += chunk.length;
+        if (Date.now() - lastEmit > 1000) { lastEmit = Date.now(); stage('download', { detail: `${a.name} · ${(done / 1e9).toFixed(2)} of ${(rel.bytes / 1e9).toFixed(2)} GB` }); }
+      }
+      await new Promise<void>((res, rej) => out.end((e?: Error | null) => (e ? rej(e) : res())));
+      logLine(`${a.name} ${a.size} bytes`);
+    }
+    stage('download', { status: 'done', detail: `${rel.assets.length} files · ${(rel.bytes / 1e9).toFixed(2)} GB` });
+    current = 'verify';
+    stage('verify', { status: 'active', detail: 'SHA256SUMS' });
+    const sums = await readFile(join(part, 'SHA256SUMS'), 'utf8');
+    let n = 0;
+    for (const line of sums.split('\n')) {
+      const m = line.match(/^([0-9a-f]{64})\s+\*?(\S+)$/);
+      if (!m) continue;
+      const h = createHash('sha256');
+      for await (const b of createReadStream(join(part, m[2]!), { highWaterMark: 4 << 20 })) h.update(b as Buffer);
+      if (h.digest('hex') !== m[1]) throw new JobError(`${m[2]} doesn't match SHA256SUMS (download damaged?).`);
+      n++;
+    }
+    if (!n) throw new JobError('SHA256SUMS lists no files.');
+    await rename(part, setDir);
+    stage('verify', { status: 'done', detail: `${n} files match SHA256SUMS` });
+    job!.state = 'done';
+    job!.endedAt = Date.now();
+    statusCache = null;
+    emit();
+  } catch (e) {
+    await rm(part, { recursive: true, force: true }).catch(() => undefined);
+    const msg = e instanceof Error ? e.message : String(e);
+    if (job!.state !== 'cancelled') { job!.state = 'failed'; job!.error = msg; job!.endedAt = Date.now(); }
+    stage(current, { status: 'failed', detail: msg.slice(0, 200) });
   }
 }

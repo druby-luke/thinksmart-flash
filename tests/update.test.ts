@@ -1,10 +1,11 @@
 // P7: the build job's guards against a fake build host (a remote.sh that answers like the real one) and a
 // mocked GitHub. The job must stop before it changes anything on the build host in each unsafe case.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { currentJob, startBuild, tagFor, type Job } from '../server/update.ts';
+import { createHash } from 'node:crypto';
+import { currentJob, startBuild, startDownload, tagFor, type Job } from '../server/update.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'tsf-update-'));
 const tools = join(dir, 'tools');
@@ -88,5 +89,48 @@ describe('update mode', () => {
     expect(j.error).toMatch(/manifest changed/);
     expect(j.stages.find((s) => s.id === 'sync')!.status).toBe('failed');
     expect(changedTree()).toBe(false);
+  });
+});
+
+describe('release source (image sets as GitHub releases)', () => {
+  const boot = new Uint8Array(4096).map((_, i) => i & 0xff);
+  const system = new Uint8Array(8192).map((_, i) => (i * 7) & 0xff);
+  const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+  const files = (sums: string) => ({ 'boot.img': boot, 'system.img': system, 'SHA256SUMS': new TextEncoder().encode(sums), 'DEVICE-COMMIT': new TextEncoder().encode('a1b2c3d b38: audio fix\n') });
+
+  function fakeGitHub(f: Record<string, Uint8Array>, withSums = true) {
+    const assets = Object.entries(f).filter(([n]) => withSums || n !== 'SHA256SUMS').map(([name, b]) => ({ name, size: b.length, url: `https://api.github.com/assets/${name}` }));
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/releases?')) return new Response(JSON.stringify([{ tag_name: 'build38', name: 'build38: audio fix', published_at: '2026-11-30T08:00:00Z', html_url: 'https://github.com/x/releases/tag/build38', draft: false, assets }]));
+      const name = url.split('/assets/')[1];
+      return name && f[name] ? new Response(f[name] as Uint8Array<ArrayBuffer>) : new Response('nope', { status: 404 });
+    });
+  }
+  const cfg = () => ({ repo: 'druby-luke/tsv-lineage', branch: 'tsv-dev', buildTools: null, flashDir: flash, releaseRepo: 'druby-luke/thinksmart-view-lineageos24' });
+  const finish = async () => { for (let i = 0; i < 200 && currentJob()?.state === 'running'; i++) await new Promise((r) => setTimeout(r, 25)); return currentJob()!; };
+
+  it('downloads, checks SHA256SUMS, and only then puts the set in flash/', async () => {
+    process.env.GITHUB_TOKEN = 'test-token';
+    fakeGitHub(files(`${sha(boot)}  boot.img\n${sha(system)}  system.img\n`));
+    await startDownload(cfg());
+    const j = await finish();
+    expect(j.state).toBe('done');
+    expect(readFileSync(join(flash, 'flash-images-build38', 'system.img'))).toEqual(Buffer.from(system));
+    expect(existsSync(join(flash, 'flash-images-build38.part'))).toBe(false);
+  });
+
+  it('a damaged download is refused and leaves nothing behind', async () => {
+    fakeGitHub(files(`${sha(boot)}  boot.img\n${'0'.repeat(64)}  system.img\n`));
+    await startDownload(cfg());
+    const j = await finish();
+    expect(j.state).toBe('failed');
+    expect(j.error).toMatch(/system\.img doesn't match SHA256SUMS/);
+    expect(existsSync(join(flash, 'flash-images-build38'))).toBe(false);
+    expect(existsSync(join(flash, 'flash-images-build38.part'))).toBe(false);
+  });
+
+  it('a release without SHA256SUMS is not an image set', async () => {
+    fakeGitHub(files(''), false);
+    await expect(startDownload(cfg())).rejects.toThrow(/No image set release/);
   });
 });

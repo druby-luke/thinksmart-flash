@@ -7,5 +7,6 @@
   "apkDir": "~/ThinkSmartView",
   "updateRepo": "druby-luke/tsv-lineage",
   "updateBranch": "tsv-dev",
-  "buildTools": "~/Projects/lenovothinksmart-android-update-ai/tools"
+  "buildTools": "~/Projects/lenovothinksmart-android-update-ai/tools",
+  "releaseRepo": "druby-luke/thinksmart-view-lineageos24"
 }

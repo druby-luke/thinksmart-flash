@@ -15,6 +15,10 @@ export interface UpdateStatus {
   canBuild: boolean;
   buildHost: string | null;
   error: string | null;
+  /** The release source: the newest image-set release (null = none, or no release repo set). */
+  release: { tag: string; name: string; publishedAt: string; url: string; bytes: number; local: boolean } | null;
+  releaseRepo: string | null;
+  releaseError: string | null;
 }
 
 export type StageId = 'check' | 'fetch' | 'sync' | 'build' | 'images' | 'download' | 'verify';

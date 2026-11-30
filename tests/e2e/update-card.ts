@@ -37,5 +37,7 @@ await show('uptodate', status({ head: { ...c('ee06d49', 'b37: keep scale_with_gp
 await show('new-commits', status({}), null);
 await show('building', status({}), job({}));
 await show('failed', status({}), job({ state: 'failed', endedAt: now, stages: stages(0, 0), error: 'The device tree on the build host has uncommitted changes (M BoardConfig.mk). Commit or stash them first.' }));
+await show('release', status({ canBuild: false, buildHost: null, releaseRepo: 'druby-luke/thinksmart-view-lineageos24',
+  release: { tag: 'build38', name: 'build38: audio: lower mic gain for Kiosk Satellite wake word', publishedAt: iso(40), url: 'https://github.com/x/releases/tag/build38', bytes: 1.63e9, local: false } }), null);
 await browser.close();
 console.log(`update card screenshots in ${out}`);

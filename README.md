@@ -17,9 +17,9 @@ partitions, and reads every byte back before it lets the device reboot.
 - **One-click update** of a ThinkSmart View that already runs LineageOS 24: the tool reboots it into EDL by
   itself (ADB → lk2nd fastboot → EDL), flashes system, vendor and boot, verifies and boots it again. Data,
   Wi-Fi and Kiosk Satellite stay. About 4 minutes.
-- **Update mode for developers**: the start screen shows the newest commit of your LineageOS device tree on
-  GitHub, builds it on your build PC over SSH with one click (live progress, safe with a shared build tree), and
-  then updates a ThinkSmart with the result.
+- **Update mode**: the start screen shows the newest commit of the LineageOS device tree on GitHub, builds it on
+  your build PC over SSH with one click (live progress, safe with a shared build tree), or, without a build PC,
+  downloads the newest published image set and checks it; then updates a ThinkSmart with the result.
 - **Several units**: a small registry knows each ThinkSmart by its EDL serial (name, installed build). New builds go
   to the test unit first; other units, and downgrades, need a typed confirmation. If a new build doesn't boot,
   one click flashes the previous good build.
@@ -175,6 +175,7 @@ pnpm exec tsx tools/real-flow.ts --backup --compare <backup dir> --restart   # t
 pnpm exec tsx tools/real-flow.ts --flash build37 --boot                      # from Android/fastboot/EDL: detect, check, write, VERIFY, boot check
 pnpm exec tsx tools/real-flow.ts --setup '{"preset":"kiosk","owner":true,"lock":true,"anim":"0"}'   # setup only, over ADB
 pnpm exec tsx tools/verify-set.ts build37    # hash a set the way the page does (incl. sparse expansion), needs pnpm dev
+scripts/publish-release.sh <flash/flash-images-TAG>   # PUBLISHES: one tested set as a GitHub release (release source)
 ```
 
 Simulator URL options: `?sim=1` or `?scenario=<id>&speed=<1|5|10|30>&theme=<light|dark>`. The **Simulator** button in the top bar
@@ -194,6 +195,7 @@ Settings are in `flashtool.config.json`; override any of them in `flashtool.conf
 | `sessionLog` | off | A Markdown file that gets one line per real run (e.g. the project's `SESSION-LOG.md`) |
 | `updateRepo`, `updateBranch` | `druby-luke/tsv-lineage`, `tsv-dev` | Update mode: the device tree whose newest commit is offered |
 | `buildTools` | the project's `tools/` | Update mode: folder with `remote.sh` + `local.env` (build PC over SSH); empty = no building |
+| `releaseRepo` | `druby-luke/thinksmart-view-lineageos24` | Update mode without a build PC: image sets as GitHub releases (`scripts/publish-release.sh`) |
 
 Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, never into your real folders.
 

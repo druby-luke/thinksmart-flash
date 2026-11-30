@@ -62,6 +62,15 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
       setStartError(e instanceof Error ? e.message : String(e));
     }
   };
+  const download = async () => {
+    setStartError(null);
+    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
+    try {
+      await host.startDownload!();
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const updateTo = (tag: string) => {
     const full = s.sets.find((x) => x.tag === `flash-images-${tag}` || x.tag === tag)?.tag;
     if (full) session.selectSet(full);
@@ -124,15 +133,27 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
           </div>
         )
       )}
+      {status?.release && !running && (
+        <div className="row" style={{ gap: 12, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+          <span className="small" style={{ flex: '1 1 320px' }}>
+            Newest release: <a href={status.release.url} target="_blank" rel="noreferrer"><strong>{status.release.name}</strong></a>
+            <span className="tiny muted"> · {ago(status.release.publishedAt)} · {(status.release.bytes / 1e9).toFixed(2)} GB · {status.releaseRepo}</span>
+          </span>
+          {status.release.local
+            ? <span className="badge badge-ok">In your flash folder</span>
+            : <button type="button" className={`btn ${status.canBuild ? 'btn-ghost' : 'btn-primary'}`} onClick={() => void download()}>Download {buildName(status.release.tag)}</button>}
+        </div>
+      )}
+      {status?.releaseError && !status.canBuild && <p className="small muted">Releases: {status.releaseError}</p>}
       {startError && <p className="status-bad small" role="alert">{startError}</p>}
 
       {job && (job.state === 'running' || job.state === 'failed' || job.state === 'cancelled' || (job.state === 'done' && Date.now() - (job.endedAt ?? 0) < 3600_000)) && (
         <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
           <div className="row">
-            <strong>{job.state === 'running' ? `Building ${buildName(job.tag)}` : job.state === 'done' ? `${buildName(job.tag)} built` : job.state === 'cancelled' ? 'Build stopped' : 'Build failed'}</strong>
-            <span className="mono tiny muted">{job.sha.slice(0, 7)} · {clock((job.endedAt ?? Date.now()) - job.startedAt)}</span>
+            <strong>{(job.sha ? { running: 'Building', done: 'Built', cancelled: 'Build stopped:', failed: 'Build failed:' } : { running: 'Downloading', done: 'Downloaded', cancelled: 'Download stopped:', failed: 'Download failed:' })[job.state]} {buildName(job.tag)}</strong>
+            <span className="mono tiny muted">{job.sha ? `${job.sha.slice(0, 7)} · ` : ''}{clock((job.endedAt ?? Date.now()) - job.startedAt)}</span>
             <span className="grow" />
-            {running && <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }} onClick={() => { if (confirm('Stop the build? The build host keeps what it has built so far.')) void host.cancelBuild?.(); }}>Stop</button>}
+            {running && <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }} onClick={() => { if (confirm(job.sha ? 'Stop the build? The build host keeps what it has built so far.' : 'Stop the download?')) void host.cancelBuild?.(); }}>Stop</button>}
           </div>
           <ol className="tasks">
             {job.stages.map((st) => (

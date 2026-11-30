@@ -40,6 +40,8 @@
   - **Rollback:** on "no boot after 6 minutes", the card offers "Flash previous build (bNN)": the newest set the unit ran fine before, still in flash/; back to EDL (buttons from a boot loop), update set, the same checks and readback.
   - Tests: 5 flow tests (first unit = test unit, untested gate, tested passes, downgrade, boot-timeout → rollback → VERIFY OK) and `tests/e2e/gate.ts` (the flash button unlocks only after both confirmations).
   - Not done: "update all units in a row" (each unit is one wizard run; the gate covers the order), "device ahead of GitHub" beyond the downgrade guard (the device has no commit property; `ro.tsv.device_commit` in tsv-lineage would make it exact).
+- **Release source (§5, §12):** `scripts/publish-release.sh <flash-images-TAG>` publishes one set as a GitHub release of druby-luke/thinksmart-view-lineageos24 (tag = set name; images + SHA256SUMS + DEVICE-COMMIT [+ EXPANDED.tsv]; never flash.log or reports). It refuses sets without VERIFY OK + boot on the test unit (unless --force) and any hash mismatch. The tool shows the newest image-set release on the start card and downloads it as a job (progress, stop), checks SHA256SUMS before the set appears in `flash/` (a damaged download leaves nothing behind). Private repo: `GITHUB_TOKEN` or the local `gh` login, only to api.github.com. The desktop app uses this as its default source.
+  - Not yet used for real: the publish repo has no releases. Publishing build37 is one command, once you want that.
 - **Next:** test the desktop app and the update mode on a real unit (after the Wi-Fi soak); P6 leftovers (need a person at a unit).
 
 Our own browser tool (Chromium, WebUSB) that:
