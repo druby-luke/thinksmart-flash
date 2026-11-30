@@ -6,13 +6,14 @@ import type { Clock } from '../core/clock.ts';
 import { asFlashError, FlashError, type DeviceSafety, type FlashErrorCode } from '../core/errors.ts';
 import { planWrites } from '../core/plan.ts';
 import { loaderFromFile } from '../core/loader-file.ts';
+import { buildLabel, gateFor, previousGood, type Gate, type Unit } from '../core/units.ts';
 import type { AndroidInfo, ImageSet, InstallMode, LoaderInfo, SaharaInfo, WritePlanItem } from '../core/types.ts';
 import { fileAccess } from '../core/zip.ts';
 import type { AdbSession, DeviceGateway, DeviceMode, EdlSession } from '../device/gateway.ts';
 import type { BackupSummary, Host, ImageVerifier } from '../host/host.ts';
 import { findBackup, makeBackup } from './backup.ts';
 import { bootAndCheck } from './boot.ts';
-import type { Attention, DeviceTone, FlowContext, FlowEvent, StepId, Task } from './context.ts';
+import { log, type Attention, type DeviceTone, type FlowContext, type FlowEvent, type StepId, type Task } from './context.ts';
 import { detect, type DetectOptions } from './detect.ts';
 import { checkImages, writePlan } from './flash.ts';
 import { applySetup, type SetupItemResult, type SetupOptions } from './setup.ts';
@@ -55,6 +56,11 @@ export interface SessionState {
   bootSeconds: number | null;
   setupResults: SetupItemResult[] | null;
   reportPath: string | null;
+  /** Units registry: all units, and the one connected now (by Sahara serial). */
+  units: Unit[];
+  unit: Unit | null;
+  /** Typed confirmations for the gate (PLAN.md §11): an untested build on a normal unit, a downgrade. */
+  gateAck: { untested: boolean; downgrade: boolean };
   /** The Firehose programmer that will be used (configured path or a picked file). */
   loader: LoaderInfo | null;
   loaderError: string | null;
@@ -79,6 +85,7 @@ export function initialState(): SessionState {
     attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null,
     androidAfter: null, backup: null, plan: null, verifyRows: null, bootSeconds: null, setupResults: null, reportPath: null,
     usbPermissionNeeded: null, loader: null, loaderError: null,
+    units: [], unit: null, gateAck: { untested: false, downgrade: false },
   };
 }
 
@@ -204,7 +211,7 @@ export class FlashSession {
 
   selectSet(tag: string) {
     const set = this.state.sets.find((s) => s.tag === tag);
-    this.set({ selectedTag: tag, mode: set?.kind === 'update' ? 'update' : this.state.mode });
+    this.set({ selectedTag: tag, mode: set?.kind === 'update' ? 'update' : this.state.mode, gateAck: { untested: false, downgrade: false } });
   }
 
   setMode(mode: InstallMode) {
@@ -243,6 +250,12 @@ export class FlashSession {
       const r = await detect(ctx, opts);
       this.edl = r.edl;
       this.set({ sahara: r.sahara, androidBefore: r.android });
+      await this.loadUnits();
+      const u = this.state.unit;
+      if (u) {
+        ctx.emit({ type: 'device', label: `EDL · ${u.name}${u.role === 'test' ? ' (test unit)' : ''} · …${r.sahara.serial.slice(-4)}`, tone: 'ok' });
+        log(ctx, `unit: ${u.name} (${u.role}), installed ${u.installed ? buildLabel(u.installed.tag) : 'unknown'}`);
+      } else log(ctx, `unit ${r.sahara.serial} is new to the units registry`);
       const b = await findBackup(ctx, r.sahara);
       this.set({ backup: b });
     });
@@ -277,6 +290,10 @@ export class FlashSession {
       if (!set) throw new Error('No image set selected');
       if (!this.edl) throw new Error('Not connected in EDL');
       if (!this.state.backup) throw new FlashError('backup-required', 'Flashing stays locked until this unit has a verified backup.', 'untouched');
+      const g = this.gate();
+      if ((g?.untested && !this.state.gateAck.untested) || (g?.downgrade && !this.state.gateAck.downgrade)) {
+        throw new FlashError('gate', g.downgrade ? `This unit runs ${buildLabel(g.downgrade.from)}, newer than ${buildLabel(g.downgrade.to)}.` : 'This build hasn’t run on the test unit yet.', 'untouched');
+      }
       const plan = planWrites(set, this.state.mode);
       this.set({ plan });
       await checkImages(ctx, set, plan);
@@ -315,10 +332,17 @@ export class FlashSession {
   reboot() {
     return this.run('boot', 'boot', async (ctx) => {
       if (!this.edl) throw new Error('Not connected in EDL');
-      const r = await bootAndCheck(ctx, this.edl, this.state.mode, this.selectedSet()?.commit?.sha ?? null);
+      let r;
+      try {
+        r = await bootAndCheck(ctx, this.edl, this.state.mode, this.selectedSet()?.commit?.sha ?? null);
+      } catch (e) {
+        if (e instanceof FlashError && e.code === 'boot-timeout') await this.recordInstall(null);
+        throw e;
+      }
       this.edl = null;
       this.adb = r.adb;
       this.set({ androidAfter: r.android, bootSeconds: r.bootSeconds });
+      await this.recordInstall(r.bootSeconds, r.android.serial);
     });
   }
 
@@ -405,6 +429,66 @@ export class FlashSession {
 
   dismissError() {
     this.set({ error: null });
+  }
+
+  // ---- units, gate, rollback (PLAN.md §11) ------------------------------------------------------
+
+  async loadUnits() {
+    if (!this.deps.host.listUnits) return;
+    try {
+      const units = await this.deps.host.listUnits();
+      const serial = this.state.sahara?.serial;
+      this.set({ units, unit: units.find((u) => u.serial === serial) ?? null });
+    } catch (e) {
+      this.log(`units registry: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  /** What has to be confirmed before flashing the selected set onto the connected unit (null before detect). */
+  gate(): Gate | null {
+    const set = this.selectedSet();
+    if (!set || !this.state.sahara) return null;
+    return gateFor(this.state.unit, set, this.state.units);
+  }
+
+  ackGate(kind: 'untested' | 'downgrade', ok: boolean) {
+    this.set((s) => ({ gateAck: { ...s.gateAck, [kind]: ok } }));
+  }
+
+  async renameUnit(serial: string, patch: { name?: string; role?: 'test' | 'normal' }) {
+    await this.deps.host.updateUnit?.(serial, patch);
+    await this.loadUnits();
+  }
+
+  /** After a boot (or a boot that never came): the unit's history in units.json. */
+  private async recordInstall(bootSeconds: number | null, adbSerial?: string) {
+    const serial = this.state.sahara?.serial;
+    const set = this.selectedSet();
+    if (!serial || !set || !this.deps.host.recordInstall) return;
+    const verified = !!this.state.verifyRows?.length && this.state.verifyRows.every((v) => v.ok);
+    try {
+      await this.deps.host.recordInstall(serial, {
+        tag: set.tag, build: set.build, commit: set.commit?.sha ?? null, at: new Date().toISOString(), verified, bootSeconds, adbSerial,
+      });
+      await this.loadUnits();
+    } catch (e) {
+      this.log(`units registry: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  /** The build to go back to when the new one doesn't boot. */
+  previousGood() {
+    return previousGood(this.state.unit, this.selectedSet()?.tag ?? '', this.state.sets);
+  }
+
+  /** Flash the previous good build (update set, data kept): back to EDL, the same checks and readback. */
+  rollback() {
+    const prev = this.previousGood();
+    if (!prev) return;
+    this.log(`rollback to ${prev.tag}`);
+    this.selectSet(prev.tag);
+    this.set({ mode: 'update', gateAck: { untested: false, downgrade: false } });
+    return this.reconnectAndFlash();
   }
 
   /** The host, for parts of the UI that talk to it directly (update card). */

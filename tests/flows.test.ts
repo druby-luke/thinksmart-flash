@@ -191,3 +191,73 @@ describe('simulated device, end to end', () => {
     expect(session.getSnapshot().error?.code).toBe('device-timeout');
   });
 });
+
+describe('units registry, gate and rollback (P7 part B)', () => {
+  const SIM_SERIAL = '0x0c1e4f21';
+  const untested34 = { ...SAMPLE_SETS[0]!, tag: 'flash-images-build34', build: 34, verifiedOnTestUnit: false };
+  const good = (tag: string, build: number) => ({ tag, build, commit: null, at: '2026-11-29T10:00:00Z', verified: true, bootSeconds: 30 });
+  const writes = (session: FlashSession) => session.getSnapshot().tasks.flash.filter((t) => t.id.startsWith('write-') && t.status !== 'pending');
+
+  it('the first unit becomes the test unit, and the install is recorded after the boot', async () => {
+    const { session, host } = make('update');
+    await toFlash(session, 'flash-images-build33', 'update');
+    await session.reboot();
+    expect(session.getSnapshot().error).toBeNull();
+    expect(host.units).toHaveLength(1);
+    expect(host.units[0]).toMatchObject({ serial: SIM_SERIAL, role: 'test', installed: { tag: 'flash-images-build33', verified: true } });
+    expect(session.getSnapshot().unit?.name).toBe('Unit 1');
+  });
+
+  it('an untested build on a normal unit needs the typed confirmation; nothing is written before', async () => {
+    const units = [{ serial: '0xaaaaaaaa', name: 'Bench unit', role: 'test' as const, history: [] }];
+    const { session } = make('update', { sets: [untested34, ...SAMPLE_SETS], units });
+    await toFlash(session, 'flash-images-build34', 'update');
+    expect(session.gate()).toMatchObject({ untested: true, downgrade: null });
+    expect(session.getSnapshot().error?.code).toBe('gate');
+    expect(writes(session)).toHaveLength(0);
+    session.ackGate('untested', true);
+    await session.flash();
+    expect(session.getSnapshot().error).toBeNull();
+    expect(session.getSnapshot().verifyRows?.every((r) => r.ok)).toBe(true);
+  });
+
+  it('a build the test unit already ran passes the gate', async () => {
+    const units = [{ serial: '0xaaaaaaaa', name: 'Bench unit', role: 'test' as const, history: [good('flash-images-build34', 34)] }];
+    const { session } = make('update', { sets: [untested34, ...SAMPLE_SETS], units });
+    await toFlash(session, 'flash-images-build34', 'update');
+    expect(session.gate()).toMatchObject({ untested: false, downgrade: null });
+    expect(session.getSnapshot().error).toBeNull();
+  });
+
+  it('a downgrade needs the typed confirmation', async () => {
+    const newer = good('flash-images-build40', 40);
+    const units = [{ serial: SIM_SERIAL, name: 'Unit 1', role: 'test' as const, installed: newer, history: [newer] }];
+    const { session } = make('update', { units });
+    await toFlash(session, 'flash-images-build33', 'update');
+    expect(session.gate()?.downgrade).toEqual({ from: 'flash-images-build40', to: 'flash-images-build33' });
+    expect(session.getSnapshot().error?.code).toBe('gate');
+    session.ackGate('downgrade', true);
+    await session.flash();
+    expect(session.getSnapshot().error).toBeNull();
+  });
+
+  it('no boot: the failure is recorded and "flash previous build" flashes the last good one', async () => {
+    const prev = good('flash-images-build15-clean', 15);
+    const units = [{ serial: SIM_SERIAL, name: 'Unit 1', role: 'test' as const, installed: prev, history: [prev] }];
+    const { session, host, gateway } = make('boot-timeout', { units });
+    await toFlash(session, 'flash-images-build33', 'update');
+    await session.reboot();
+    expect(session.getSnapshot().error?.code).toBe('boot-timeout');
+    expect(host.units[0]!.history.at(-1)).toMatchObject({ tag: 'flash-images-build33', bootSeconds: null });
+    expect(host.units[0]!.installed?.tag).toBe('flash-images-build15-clean'); // still the last good one
+    expect(session.previousGood()?.tag).toBe('flash-images-build15-clean');
+    // Stuck in a boot loop, there is no ADB: the person enters EDL with the buttons (simulated).
+    gateway.mode = 'edl';
+    await session.rollback();
+    const s = session.getSnapshot();
+    expect(s.selectedTag).toBe('flash-images-build15-clean');
+    expect(s.mode).toBe('update');
+    expect(s.error).toBeNull();
+    expect(s.verifyRows?.every((r) => r.ok)).toBe(true);
+  });
+});

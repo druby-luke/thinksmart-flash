@@ -4,6 +4,7 @@
 import type { Clock } from '../core/clock.ts';
 import { DEVICE, KNOWN_GOOD_LOADERS, SHIZUKU_APK } from '../core/device-profile.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
+import type { Installed, Unit } from '../core/units.ts';
 import type { ApkKey, ApkRelease, BackupSummary, BackupWriter, Host, ImageVerifier } from '../host/host.ts';
 import type { SimScenario } from './scenarios.ts';
 
@@ -67,7 +68,34 @@ export class MemoryHost implements Host {
   readonly backups = new Map<string, BackupSummary>();
   readonly reports: unknown[] = [];
 
-  constructor(private readonly opts: { sets?: ImageSet[]; loader?: LoaderInfo | null } = {}) {}
+  readonly units: Unit[];
+
+  constructor(private readonly opts: { sets?: ImageSet[]; loader?: LoaderInfo | null; units?: Unit[] } = {}) {
+    this.units = structuredClone(opts.units ?? []);
+  }
+
+  // The same rules as server/units.ts, in memory.
+  async listUnits() { return structuredClone(this.units); }
+  async updateUnit(serial: string, patch: { name?: string; role?: 'test' | 'normal' }) {
+    const u = this.units.find((x) => x.serial === serial);
+    if (!u) throw new Error('unknown unit');
+    if (patch.name) u.name = patch.name;
+    if (patch.role === 'test') for (const x of this.units) x.role = x === u ? 'test' : 'normal';
+    else if (patch.role) u.role = patch.role;
+    return structuredClone(u);
+  }
+  async recordInstall(serial: string, run: Installed & { adbSerial?: string }) {
+    let u = this.units.find((x) => x.serial === serial);
+    if (!u) {
+      u = { serial, name: `Unit ${this.units.length + 1}`, role: this.units.length === 0 ? 'test' : 'normal', history: [] };
+      this.units.push(u);
+    }
+    const { adbSerial, ...inst } = run;
+    if (adbSerial) u.adbSerial = adbSerial;
+    u.history.push(inst);
+    if (inst.verified && inst.bootSeconds !== null) u.installed = inst;
+    return structuredClone(u);
+  }
 
   async listSets() { return this.opts.sets ?? SAMPLE_SETS; }
   async getLoader() { return this.opts.loader === undefined ? simLoader() : this.opts.loader; }

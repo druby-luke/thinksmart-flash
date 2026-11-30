@@ -19,6 +19,7 @@ export type FlashErrorCode =
   | 'disconnected-during-write'
   | 'boot-timeout'
   | 'backup-required'
+  | 'gate'
   | 'setup-failed'
   | 'cancelled'
   | 'internal';

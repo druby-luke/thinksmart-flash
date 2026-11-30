@@ -3,6 +3,7 @@
 
 import { FlashError } from '../core/errors.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
+import type { Installed, Unit } from '../core/units.ts';
 import type { Job, UpdateStatus } from '../core/update.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hashBytes, readableChunks, toHex, type ByteSource } from '../image/stream.ts';
@@ -53,6 +54,10 @@ export interface Host {
   cancelBuild?(): Promise<void>;
   /** Calls back with the job on every change (null = none yet); returns a stop function. */
   watchBuild?(cb: (job: Job | null) => void): () => void;
+  /** The units registry (units.json): names, roles, installed builds. */
+  listUnits?(): Promise<Unit[]>;
+  updateUnit?(serial: string, patch: { name?: string; role?: 'test' | 'normal' }): Promise<Unit>;
+  recordInstall?(serial: string, run: Installed & { adbSerial?: string }): Promise<Unit>;
   /** Folders and files the tool uses (settings screen). */
   getSettings?(): Promise<Settings>;
   saveSettings?(patch: Partial<Record<SettingKey, string | null>>): Promise<void>;
@@ -104,6 +109,18 @@ export class BrowserHost implements Host {
     const es = new EventSource('/api/update/events');
     es.onmessage = (e) => cb(JSON.parse(e.data as string) as Job | null);
     return () => es.close();
+  }
+
+  listUnits(): Promise<Unit[]> {
+    return this.json<Unit[]>(`/api/units${this.q()}`);
+  }
+
+  updateUnit(serial: string, patch: { name?: string; role?: 'test' | 'normal' }): Promise<Unit> {
+    return this.json<Unit>(`/api/units/${encodeURIComponent(serial)}${this.q()}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
+  }
+
+  recordInstall(serial: string, run: Installed & { adbSerial?: string }): Promise<Unit> {
+    return this.json<Unit>(`/api/units/${encodeURIComponent(serial)}/installed${this.q()}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(run) });
   }
 
   getSettings(): Promise<Settings> {

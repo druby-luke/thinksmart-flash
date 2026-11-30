@@ -4,6 +4,7 @@ import type { FlashSession, UiError } from '../flows/session.ts';
 import type { VerifyRow } from '../flows/verify.ts';
 import { shortHash } from './format.ts';
 import { LoaderLine } from './parts.tsx';
+import { buildLabel } from '../core/units.ts';
 
 interface Action {
   label: string;
@@ -114,8 +115,18 @@ function copyFor(e: UiError, s: FlashSession, extra: { typed: string; setTyped: 
         actions: [{ label: 'Reconnect in EDL and flash again', kind: 'primary', onClick: () => void s.reconnectAndFlash() }],
       };
     }
-    case 'boot-timeout':
-      return { tone: 'stop', title: 'No boot after 6 minutes', body: <p>The build was written and verified, but Android didn’t finish starting. Your data is still there. Flashing the previous build keeps it.</p>, actions: [home] };
+    case 'boot-timeout': {
+      const prev = s.previousGood();
+      return {
+        tone: 'stop', title: 'No boot after 6 minutes',
+        body: <><p>The build was written and verified, but Android didn’t finish starting. Your data is still there. Flashing the previous build keeps it.</p>
+          {prev ? <p className="small muted">{buildLabel(prev.tag)} last ran fine on this unit. The tool goes back into EDL (from a stuck boot this may need the buttons: unplug power, hold Vol+ and Vol−, plug in).</p>
+            : <p className="small muted">No earlier build of this unit is known to the tool. Pick a set on the start screen, or use the shell tools and the backup.</p>}</>,
+        actions: prev ? [{ label: `Flash previous build (${buildLabel(prev.tag)})`, kind: 'primary', onClick: () => void s.rollback() }, home] : [home],
+      };
+    }
+    case 'gate':
+      return { tone: 'attention', title: 'Confirm first', body: <p>{e.message} Type the confirmation on the flash screen to continue.</p>, actions: [{ label: 'Back to the flash screen', kind: 'primary', onClick: () => s.dismissError() }] };
     case 'setup-failed':
       return { tone: 'stop', title: 'Setup couldn’t finish', body: <p>{e.message}</p>, actions: [retry] };
     case 'cancelled':

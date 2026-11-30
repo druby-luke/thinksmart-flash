@@ -4,6 +4,7 @@ import { planWrites } from '../core/plan.ts';
 import type { ImageSet, WritePlanItem } from '../core/types.ts';
 import type { FlashSession, SessionState } from '../flows/session.ts';
 import type { SettingKey, Settings } from '../host/host.ts';
+import { buildLabel } from '../core/units.ts';
 import { PRESETS, type AnimationScale, type SetupOptions } from '../flows/setup.ts';
 import { bytes, eta, shortHash } from './format.ts';
 import { CheckCircle, Lock, Shield } from './icons.tsx';
@@ -217,7 +218,9 @@ export function Flash({ s, session }: P) {
   const t = { done: written, total, value: total ? (written / total) * 100 : 0, etaS: activeRate ? (total - written) / activeRate : undefined };
   const failed = s.steps.flash === 'failed';
   const checking = checks.some((c) => c.status === 'active');
-  const blocked = !plan || (clean && erase.trim().toUpperCase() !== 'ERASE') || !s.backup || !session.canWrite;
+  const gate = session.gate();
+  const gateOpen = (!gate?.untested || s.gateAck.untested) && (!gate?.downgrade || s.gateAck.downgrade);
+  const blocked = !plan || (clean && erase.trim().toUpperCase() !== 'ERASE') || !s.backup || !session.canWrite || !gateOpen;
   const serial = s.sahara?.serial ?? '';
   return (
     <div className="stack">
@@ -269,6 +272,16 @@ export function Flash({ s, session }: P) {
             <input className="text-input" value={erase} onChange={(e) => setErase(e.target.value)} autoComplete="off" style={{ width: 180, letterSpacing: '.08em' }} />
           </label>
         </section>
+      )}
+      {!started && gate?.untested && (
+        <GateConfirm word="UNTESTED" ok={s.gateAck.untested} onChange={(v) => session.ackGate('untested', v)}
+          title={`${buildName(set)} hasn’t run on the test unit yet`}
+          body={<>{s.unit ? <><strong>{s.unit.name}</strong> isn’t the test unit. </> : 'This unit isn’t in the units registry yet. '}New builds go to the test unit first; this one has no VERIFY OK + boot there. Flash the test unit first, or confirm to use this unit as the test.</>} />
+      )}
+      {!started && gate?.downgrade && (
+        <GateConfirm word="DOWNGRADE" ok={s.gateAck.downgrade} onChange={(v) => session.ackGate('downgrade', v)}
+          title={`This is older than what ${s.unit?.name ?? 'the unit'} runs`}
+          body={<>It runs <strong>{buildLabel(gate.downgrade.from)}</strong>; {buildLabel(gate.downgrade.to)} is older. Data stays, but older builds may not read data written by newer ones.</>} />
       )}
       <div className="row">
         {!started && <button type="button" className={`btn ${clean ? 'btn-danger' : 'btn-primary'}`} disabled={blocked} onClick={() => void session.flash()}>{clean ? 'Erase and flash' : 'Flash device'}</button>}
@@ -475,7 +488,34 @@ const SETTING_FIELDS: { key: SettingKey; label: string; hint: string; optional?:
   { key: 'buildTools', label: 'Update mode: build tools (optional)', hint: 'The project’s tools/ folder with remote.sh and local.env (build PC over SSH). Empty = building is off.', optional: true },
 ];
 
-export function SettingsScreen({ session }: P) {
+function UnitsSection({ s, session }: P) {
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => { void session.loadUnits(); }, [session]);
+  if (!session.host.listUnits) return null;
+  return (
+    <section className="card stack" style={{ gap: 12 }} aria-labelledby="units">
+      <div>
+        <h2 id="units">Units</h2>
+        <p className="small muted">Every ThinkSmart the tool has flashed, by its EDL serial. New builds go to the <strong>test unit</strong> first; other units need a typed confirmation until the test unit has run them.</p>
+      </div>
+      {!s.units.length && <p className="small muted">None yet. A unit is added after its first update with this tool; the first one becomes the test unit.</p>}
+      {s.units.map((u) => (
+        <div key={u.serial} className="row" style={{ gap: 12, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <input className="text-input" style={{ width: 180 }} value={names[u.serial] ?? u.name} aria-label={`Name of ${u.serial}`}
+            onChange={(e) => setNames({ ...names, [u.serial]: e.target.value })}
+            onBlur={() => { const n = names[u.serial]; if (n && n !== u.name) void session.renameUnit(u.serial, { name: n }); }} />
+          <span className="mono tiny muted">{u.serial}{u.adbSerial ? ` · ${u.adbSerial}` : ''}</span>
+          <span className="small grow">{u.installed ? <>Runs <strong>{buildLabel(u.installed.tag)}</strong> <span className="tiny muted">since {new Date(u.installed.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span></> : <span className="muted">No verified update yet</span>}</span>
+          {u.role === 'test'
+            ? <span className="badge badge-accent">Test unit</span>
+            : <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }} onClick={() => void session.renameUnit(u.serial, { role: 'test' })}>Make test unit</button>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export function SettingsScreen({ s, session }: P) {
   const [values, setValues] = useState<Settings | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   useEffect(() => {
@@ -509,6 +549,25 @@ export function SettingsScreen({ session }: P) {
         <button type="button" className="btn btn-ghost" onClick={() => session.goHome()}>Back to start</button>
         {status && <span className="small muted" role="status">{status}</span>}
       </div>
+      <UnitsSection s={s} session={session} />
     </div>
+  );
+}
+
+/** A typed confirmation for the update gate (PLAN.md §11). */
+function GateConfirm({ word, ok, onChange, title, body }: { word: string; ok: boolean; onChange: (ok: boolean) => void; title: string; body: React.ReactNode }) {
+  const [typed, setTyped] = useState('');
+  return (
+    <section className="card card-warn row" style={{ gap: 14 }} aria-live="polite">
+      <div style={{ flex: '1 1 340px' }}>
+        <div style={{ fontWeight: 700, color: 'var(--warn)' }}>{title}</div>
+        <div className="small">{body}</div>
+      </div>
+      <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontWeight: 600 }}>
+        {ok ? 'Confirmed' : `Type ${word} to continue`}
+        <input className="text-input" value={typed} autoComplete="off" style={{ width: 180, letterSpacing: '.08em' }}
+          onChange={(e) => { setTyped(e.target.value); onChange(e.target.value.trim().toUpperCase() === word); }} />
+      </label>
+    </section>
   );
 }

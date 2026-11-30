@@ -12,6 +12,7 @@ import type { BackupSummary } from '../src/host/host.ts';
 import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
 import { cancelBuild, currentJob, onJob, startBuild, updateStatus } from './update.ts';
+import { listUnits, recordInstall, updateUnit } from './units.ts';
 
 /** Where the app's own files live: dist/ (the built page), and the default config next to it. */
 let ROOT = '';
@@ -147,6 +148,17 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     });
     createReadStream(path, { start, end, highWaterMark: 4 << 20 }).pipe(res);
     return true;
+  }
+  // ---- units registry (PLAN.md §11): next to the backups; the simulator has its own
+  if (parts[1] === 'units') {
+    const unitsPath = sim ? join(OPTS.simDir, 'units.json') : join(config.backupsDir, 'units.json');
+    try {
+      if (req.method === 'GET' && parts.length === 2) return send(res, 200, await listUnits(unitsPath)), true;
+      if (req.method === 'PUT' && parts.length === 3) return send(res, 200, await updateUnit(unitsPath, parts[2]!, await body(req))), true;
+      if (req.method === 'POST' && parts.length === 4 && parts[3] === 'installed') return send(res, 200, await recordInstall(unitsPath, parts[2]!, await body(req))), true;
+    } catch (e) {
+      return send(res, 400, { error: e instanceof Error ? e.message : String(e) }), true;
+    }
   }
   // ---- update mode (PLAN.md §11)
   if (parts[1] === 'update') {

@@ -20,6 +20,9 @@ partitions, and reads every byte back before it lets the device reboot.
 - **Update mode for developers**: the start screen shows the newest commit of your LineageOS device tree on
   GitHub, builds it on your build PC over SSH with one click (live progress, safe with a shared build tree), and
   then updates a ThinkSmart with the result.
+- **Several units**: a small registry knows each ThinkSmart by its EDL serial (name, installed build). New builds go
+  to the test unit first; other units, and downgrades, need a typed confirmation. If a new build doesn't boot,
+  one click flashes the previous good build.
 - **Clean install** from stock Lenovo firmware or LineageOS 15.1 (enter EDL with the volume buttons; the tool
   shows how).
 - **Verified backup first.** Before anything is written, the unit-specific partitions (persist, modem data,
@@ -153,6 +156,7 @@ pnpm typecheck
 pnpm exec tsx tests/e2e/walkthrough.ts .sim/shots   # simulator: drives the UI in headless Chrome, one screenshot per screen
 pnpm exec tsx tests/e2e/real-mode.ts .sim/shots     # real-device mode: home + the "enter EDL" card
 pnpm exec tsx tests/e2e/update-card.ts .sim/shots   # update mode card states with a mocked API
+pnpm exec tsx tests/e2e/gate.ts .sim/shots          # the update gate on the flash screen (simulator)
 ANDROID_SERIAL=<serial> pnpm exec electron tests/e2e/electron-real.mjs .sim/electron   # WRITES: the whole wizard on a real test unit via the page's WebUSB
 ```
 
