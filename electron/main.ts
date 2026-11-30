@@ -91,6 +91,16 @@ async function offerUdevRule(): Promise<void> {
 }
 
 async function main() {
+  if (smoke) {
+    // A smoke test must never hang a CI job: whatever happens, stop after 90 s with a report.
+    setTimeout(() => {
+      void import('node:fs').then(({ writeFileSync }) => {
+        writeFileSync(`${smoke}.txt`, ['smoke: TIMEOUT after 90 s', ...warnings].join('\n') + '\n');
+        console.log('smoke: TIMEOUT after 90 s');
+        app.exit(2);
+      });
+    }, 90_000).unref?.();
+  }
   await app.whenReady();
   await offerUdevRule();
   const userData = app.getPath('userData');

@@ -14,6 +14,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -27,6 +28,7 @@ jobs:
   linux:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -38,7 +40,10 @@ jobs:
       - run: pnpm app:build
       - run: pnpm exec electron-builder --linux AppImage deb rpm --x64
       # The packaged app starts, serves its page from the asar and renders the start screen.
-      - run: xvfb-run -a env THINKSMART_SMOKE=$PWD/smoke-linux.png ./release/linux-unpacked/thinksmart-flash --no-sandbox
+      - run: |
+          rc=0; timeout 150 xvfb-run -a env THINKSMART_SMOKE=$PWD/smoke-linux.png ./release/linux-unpacked/thinksmart-flash --no-sandbox || rc=$?
+          cat smoke-linux.png.txt 2>/dev/null || true
+          exit $rc
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -51,6 +56,7 @@ jobs:
   windows:
     needs: test
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
