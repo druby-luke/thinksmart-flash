@@ -39,6 +39,10 @@ function defaults(): Partial<Config> {
 let server: RunningServer | null = null;
 let win: BrowserWindow | null = null;
 const smoke = process.env.THINKSMART_SMOKE; // e2e: load, screenshot to this path, quit
+const t0 = Date.now();
+/** Smoke mode: breadcrumbs with timestamps, so a CI log shows where startup stops. */
+const crumb = (what: string) => { if (smoke) process.stdout.write(`smoke +${((Date.now() - t0) / 1000).toFixed(1)}s ${what}\n`); };
+crumb('main module loaded');
 // In smoke mode, keep the server's warnings for the report (a GUI app's console isn't visible on Windows CI).
 const warnings: string[] = [];
 if (smoke) {
@@ -99,9 +103,10 @@ async function main() {
         console.log('smoke: TIMEOUT after 90 s');
         app.exit(2);
       });
-    }, 90_000).unref?.();
+    }, 90_000);
   }
   await app.whenReady();
+  crumb('app ready');
   await offerUdevRule();
   const userData = app.getPath('userData');
   server = await startServer({
@@ -112,6 +117,7 @@ async function main() {
     port: 0,
   });
   const origin = new URL(server.url).origin;
+  crumb(`server on ${server.url}`);
 
   const ses = session.defaultSession;
   ses.on('select-usb-device', (event, details, callback) => {
@@ -161,7 +167,9 @@ async function main() {
   });
   win.on('closed', () => { win = null; });
 
+  crumb('window created');
   await win.loadURL(`${server.url}/${smoke ? '?theme=light' : ''}`);
+  crumb('page loaded');
   if (smoke) {
     // The start screen must really render (a 403 or a blank page also gives a screenshot).
     const ready = 'document.body.innerText.includes("Newest build") && document.body.innerText.includes("Settings")';

@@ -41,7 +41,7 @@ jobs:
       - run: pnpm exec electron-builder --linux AppImage deb rpm --x64
       # The packaged app starts, serves its page from the asar and renders the start screen.
       - run: |
-          rc=0; timeout 150 xvfb-run -a env THINKSMART_SMOKE=$PWD/smoke-linux.png ./release/linux-unpacked/thinksmart-flash --no-sandbox || rc=$?
+          rc=0; timeout 150 xvfb-run -a env THINKSMART_SMOKE=$PWD/smoke-linux.png ./release/linux-unpacked/thinksmart-flash --no-sandbox --disable-gpu || rc=$?
           cat smoke-linux.png.txt 2>/dev/null || true
           exit $rc
       - uses: actions/upload-artifact@v4
