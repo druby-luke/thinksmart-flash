@@ -154,8 +154,10 @@ async function main() {
     callback(d.length === 1 ? d[0]!.deviceId : undefined); // several → none: the page says "unplug the others"
   });
   ses.setDevicePermissionHandler((d) => d.deviceType === 'usb' && d.origin === origin && isThinkSmart(d.device as unknown as UsbIds));
-  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => requestingOrigin === origin && ['usb', 'notifications'].includes(permission));
-  ses.setPermissionRequestHandler((wc, permission, cb) => cb(wc.getURL().startsWith(origin) && ['notifications'].includes(permission)));
+  // Our own page only: USB (the pinned IDs, above), notifications, and writing to the clipboard (Copy buttons).
+  const sameOrigin = (url: string) => { try { return new URL(url).origin === origin; } catch { return false; } };
+  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => requestingOrigin === origin && ['usb', 'notifications', 'clipboard-sanitized-write'].includes(permission));
+  ses.setPermissionRequestHandler((wc, permission, cb) => cb(sameOrigin(wc.getURL()) && ['notifications', 'clipboard-sanitized-write'].includes(permission)));
 
   win = new BrowserWindow({
     width: 1320,
@@ -175,7 +177,7 @@ async function main() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(origin)) {
+    if (!sameOrigin(url)) {
       e.preventDefault();
       if (url.startsWith('https://')) void shell.openExternal(url);
     }

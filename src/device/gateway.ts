@@ -52,11 +52,13 @@ export interface EdlSession {
   /** Reads the first `bytes` of a partition and returns their sha256. */
   readHash(partition: string, bytes: number, onProgress: OnProgress, signal?: AbortSignal): Promise<string>;
   /**
-   * Reads a whole partition (or 'gpt' / 'gpt-backup') for a backup; returns its size and sha256.
+   * Reads a whole partition (or 'gpt' / 'gpt-backup', or 'emmc' for the full 7.3 GB disk) for a backup; returns its size and sha256.
    * With a sink, the bytes are handed over in order (awaited, so a slow disk slows the read).
    */
   readForBackup(partition: string, onProgress: OnProgress, signal?: AbortSignal, sink?: (chunk: Uint8Array) => void | Promise<void>): Promise<{ bytes: number; sha256: string }>;
   reset(): Promise<void>;
+  /** Releases the USB interface (the device stays in EDL). */
+  close?(): Promise<void>;
 }
 
 export type Session = AdbSession | FastbootSession | EdlSession;

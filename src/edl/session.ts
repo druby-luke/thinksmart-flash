@@ -128,8 +128,10 @@ export class RealEdlSession implements EdlSession {
    * at the end of the disk.
    */
   async region(name: string): Promise<{ firstLba: number; sectors: number }> {
-    if (name === 'gpt' || name === 'gpt-backup') {
+    if (name === 'gpt' || name === 'gpt-backup' || name === 'emmc') {
       const { primary, backup } = await this.readGptRaw();
+      // The whole eMMC: LBA 0 up to the backup GPT header, which sits in the last sector (checked in detect).
+      if (name === 'emmc') return { firstLba: 0, sectors: backup.header.currentLba + 1 };
       if (name === 'gpt') return { firstLba: 0, sectors: primary.header.entriesLba + entrySectors(primary.header) };
       return { firstLba: backup.header.entriesLba, sectors: backup.header.currentLba - backup.header.entriesLba + 1 };
     }
@@ -181,19 +183,28 @@ export class RealEdlSession implements EdlSession {
     }
     this.log(`program ${partition} @${spec.firstLba} ${source.bytes} B`);
     let acked = 0;
+    let started = false;
     try {
       await this.firehose.program(spec.firstLba, source.bytes, hashing(), {
         signal,
+        onStarted: () => { started = true; },
         onProgress: (n) => { acked = n; onProgress({ bytesDone: n, bytesTotal: source.bytes }); },
       });
     } catch (e) {
-      const f = e instanceof FlashError ? e : new FlashError('usb-protocol', e instanceof Error ? e.message : String(e), 'partial-write');
-      throw new FlashError(f.code, f.message, acked > 0 ? 'partial-write' : f.safety, { ...f.details, fraction: acked / source.bytes });
+      // Once the programmer accepted the first <program>, the partition is being overwritten: whatever went
+      // wrong (timeout, short USB write, a stop), it is partly written now, even before the first region ACK.
+      const aborted = e instanceof DOMException && e.name === 'AbortError';
+      const f = e instanceof FlashError ? e : new FlashError(aborted ? 'cancelled' : 'usb-protocol', aborted ? 'Stopped by you.' : e instanceof Error ? e.message : String(e), 'partial-write');
+      throw new FlashError(f.code, f.message, started ? 'partial-write' : f.safety, { ...f.details, started, fraction: acked / source.bytes });
     }
     const got = hex(h.digest());
     if (hashed !== source.bytes || got !== source.sha256) {
       throw new FlashError('readback-mismatch', `The bytes sent for ${partition} don’t match the expected hash.`, 'written-unverified', { partition, expected: source.sha256, got, bytes: hashed });
     }
+  }
+
+  async close(): Promise<void> {
+    await this.pipe.close().catch(() => undefined);
   }
 
   async reset(): Promise<void> {

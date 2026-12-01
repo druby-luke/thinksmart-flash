@@ -8,11 +8,14 @@ import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/pr
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { BACKUP_PARTITIONS } from '../src/core/device-profile.ts';
 import type { BackupSummary } from '../src/host/host.ts';
 import { ensureApk, latestRelease, type ApkKey } from './apk.ts';
 import { findBackup, listSets, readLoader, setDir } from './catalog.ts';
-import { cancelBuild, currentJob, onJob, startBuild, startDownload, updateStatus } from './update.ts';
+import { cancelBuild, currentJob, onJob, startBuild, startDownload, updateStatus, validBranch, validRepo } from './update.ts';
 import { listUnits, recordInstall, updateUnit } from './units.ts';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createMcpServer } from '../mcp/tools.ts';
 
 /** Where the app's own files live: dist/ (the built page), and the default config next to it. */
 let ROOT = '';
@@ -35,6 +38,8 @@ export interface Config {
   buildTools?: string | null;
   /** Update mode, release source: GitHub repo whose releases are image sets. */
   releaseRepo?: string | null;
+  /** The app serves its MCP tools at /mcp (Settings → MCP server). Off unless switched on. */
+  mcpEnabled?: boolean;
 }
 
 /** Keys a person may change from the settings screen. */
@@ -80,7 +85,8 @@ async function body<T>(req: IncomingMessage): Promise<T> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T;
 }
 
-const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 120);
+/** One path segment: safe characters only, and never "." or ".." (those would leave the folder). */
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 120).replace(/^\.*$/, '_');
 
 async function rawBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -102,12 +108,35 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   const backupsDir = sim ? config.simBackupsDir : config.backupsDir;
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
 
+  // ---- the MCP server switch (Settings → MCP server)
+  if (url.pathname === '/api/mcp') {
+    if (req.method === 'PUT') {
+      const { enabled } = await body<{ enabled?: unknown }>(req);
+      if (typeof enabled !== 'boolean') return send(res, 400, { error: 'enabled must be true or false' }), true;
+      const local: Record<string, unknown> = await readFile(OPTS.localConfigPath, 'utf8').then((t) => JSON.parse(t) as Record<string, unknown>, () => ({}));
+      if (enabled) local.mcpEnabled = true;
+      else delete local.mcpEnabled;
+      // A fresh start shows only this session's clients.
+      if (enabled && !config.mcpEnabled) Object.assign(mcpStats, { requests: 0, connections: 0, lastAt: null, lastClient: null });
+      await mkdir(dirname(OPTS.localConfigPath), { recursive: true });
+      await writeFile(OPTS.localConfigPath, JSON.stringify(local, null, 2) + '\n');
+      config = await loadConfig();
+    }
+    if (req.method === 'GET' || req.method === 'PUT') return send(res, 200, mcpInfo()), true;
+  }
   if (req.method === 'GET' && url.pathname === '/api/config') {
     send(res, 200, { ...Object.fromEntries(EDITABLE.map((k) => [k, config[k] ?? null])), dev: DEV, configFile: OPTS.localConfigPath });
     return true;
   }
   if (req.method === 'PUT' && url.pathname === '/api/config') {
     const patch = await body<Partial<Record<(typeof EDITABLE)[number], string | null>>>(req);
+    // These end up in GitHub URLs and in a shell command on the build host.
+    for (const k of ['updateRepo', 'releaseRepo'] as const) {
+      const v = patch[k]?.trim();
+      if (v && !validRepo(v)) return send(res, 400, { error: `${k}: expected owner/name, got "${v}"` }), true;
+    }
+    const br = patch.updateBranch?.trim();
+    if (br && br !== 'auto' && !validBranch(br)) return send(res, 400, { error: `updateBranch: not a usable branch name: "${br}"` }), true;
     const local: Record<string, unknown> = await readFile(OPTS.localConfigPath, 'utf8').then((t) => JSON.parse(t) as Record<string, unknown>, () => ({}));
     for (const k of EDITABLE) {
       if (!(k in patch)) continue;
@@ -241,12 +270,16 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   }
   if (parts[1] === 'backups') {
     if (req.method === 'GET' && parts.length === 3) {
-      send(res, 200, await findBackup(backupsDir, parts[2]!));
+      send(res, 200, await findBackup(backupsDir, parts[2]!, { simulated: sim }));
       return true;
     }
     if (req.method === 'POST' && parts.length === 2) {
       const { serial, label } = await body<{ serial: string; label: string }>(req);
-      const dir = `${new Date().toISOString().slice(0, 10)}-${safeName(serial)}-${safeName(label)}${sim ? '-sim' : ''}`;
+      // A second backup the same day gets its own folder: rewriting the first one's backup.json as incomplete
+      // would make a good backup stop counting if the new one fails.
+      const baseDir = `${new Date().toISOString().slice(0, 10)}-${safeName(serial)}-${safeName(label)}${sim ? '-sim' : ''}`;
+      let dir = baseDir;
+      for (let n = 2; await stat(join(backupsDir, dir)).then(() => true, () => false); n++) dir = `${baseDir}-${n}`;
       const meta: BackupSummary = { dir, serial, created: new Date().toISOString(), complete: false, files: [] };
       await mkdir(join(backupsDir, dir), { recursive: true });
       await writeFile(join(backupsDir, dir, 'backup.json'), JSON.stringify(meta, null, 2));
@@ -302,7 +335,17 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
         const f = await body<{ name: string; bytes: number; sha256: string }>(req);
         meta.files.push({ name: safeName(f.name), bytes: f.bytes, sha256: f.sha256 });
       } else if (parts[3] === 'finish') {
-        meta.complete = meta.files.length > 0;
+        // Complete = every partition of the backup list is there, with the size it was read with.
+        const have = new Map(meta.files.map((f) => [f.name, f]));
+        const missing = [];
+        for (const p of BACKUP_PARTITIONS) {
+          const f = have.get(`${p}.img`);
+          // The simulator records metadata only (no bytes on disk).
+          const size = f && !sim ? await stat(join(backupsDir, dir, f.name)).then((x) => x.size, () => -1) : f?.bytes ?? -1;
+          if (!f || size !== f.bytes) missing.push(p);
+        }
+        meta.complete = missing.length === 0;
+        if (missing.length) console.warn(`backup ${dir}: incomplete, missing ${missing.join(', ')}`);
       }
       await writeFile(path, JSON.stringify(meta, null, 2));
       send(res, 200, { ...meta, dir });
@@ -373,6 +416,47 @@ async function serveStatic(res: ServerResponse, pathname: string) {
  * checking Host (and Origin on writes) keeps other websites out, including via DNS rebinding, since the
  * API hands out backups, image files and the loader.
  */
+// ---- MCP over Streamable HTTP (stateless: a fresh server + transport per request; every tool calls this
+// server's own /api, so there is no second copy of any state). Same Host/Origin check as everything else.
+const mcpStats = { requests: 0, connections: 0, lastAt: null as string | null, lastClient: null as string | null };
+
+function mcpInfo() {
+  return { enabled: !!config.mcpEnabled, url: `http://127.0.0.1:${PORT}/mcp`, ...mcpStats };
+}
+
+async function selfApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { ...init, headers: { 'content-type': 'application/json', ...init?.headers } });
+  const j = (await r.json().catch(() => null)) as T & { error?: string };
+  if (!r.ok) throw new Error(j?.error ?? `${r.status} ${r.statusText}`);
+  return j;
+}
+
+async function handleMcp(req: IncomingMessage, res: ServerResponse) {
+  // 503 with a JSON-RPC error: MCP clients show its message as is (a 404 reads as "wrong URL").
+  if (!config.mcpEnabled) return send(res, 503, { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'The MCP server is off. Switch it on in ThinkSmart Flash: Settings → MCP server → Start.' } });
+  // Stateless server: no session to resume and no server-initiated stream.
+  if (req.method !== 'POST') return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null });
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse((await rawBody(req)).toString('utf8') || 'null');
+  } catch {
+    return send(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
+  }
+  mcpStats.requests++;
+  mcpStats.lastAt = new Date().toISOString();
+  const first = Array.isArray(parsed) ? parsed[0] : parsed;
+  const client = (first as { method?: string; params?: { clientInfo?: { name?: unknown } } } | null);
+  if (client?.method === 'initialize') {
+    mcpStats.connections++;
+    if (typeof client.params?.clientInfo?.name === 'string') mcpStats.lastClient = client.params.clientInfo.name.slice(0, 80);
+  }
+  const server = createMcpServer(selfApi, () => `http://127.0.0.1:${PORT}`);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on('close', () => { void transport.close(); void server.close(); });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, parsed);
+}
+
 function trusted(req: IncomingMessage): boolean {
   const ok = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
   if (!ok.has(req.headers.host ?? '')) return false;
@@ -402,6 +486,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return send(res, 403, { error: 'forbidden' });
     }
     try {
+      if (url.pathname === '/mcp') return void (await handleMcp(req, res));
       if (url.pathname.startsWith('/api/')) {
         if (!(await api(req, res, url))) send(res, 404, { error: 'not found' });
         return;

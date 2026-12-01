@@ -27,6 +27,16 @@ const SAFETY_BADGE: Record<UiError['safety'], { text: string; cls: string } | nu
   'partial-write': { text: 'Partly written', cls: 'badge-bad' },
 };
 
+/** One line on what the failure left on the device, from its safety (never hard-coded per error code). */
+function safetyLine(e: UiError): string {
+  switch (e.safety) {
+    case 'untouched': return 'Nothing was written.';
+    case 'partial-write': return 'A partition was being written and may be incomplete: flash again before rebooting.';
+    case 'written-unverified': return 'Everything was written, but not yet read back: don’t reboot; reconnect in EDL and verify.';
+    case 'written-verified': return 'Everything was written and verified.';
+  }
+}
+
 function copyFor(e: UiError, s: FlashSession, extra: { typed: string; setTyped: (v: string) => void }): Copy {
   const home: Action = { label: 'Back to start', kind: 'ghost', onClick: () => s.goHome() };
   const retry: Action = { label: 'Try again', kind: 'primary', onClick: () => void s.retry() };
@@ -36,13 +46,13 @@ function copyFor(e: UiError, s: FlashSession, extra: { typed: string; setTyped: 
     case 'edl-stale':
       return { tone: 'attention', title: 'The device was still in an earlier EDL session', body: <><p>Only a fresh EDL start can show who the device is, so it was restarted. Nothing was written.</p><p className="small muted">Put it in EDL again (unplug power, hold Vol+ and Vol−, plug in), then try again.</p></>, actions: [retry, home] };
     case 'usb-protocol':
-      return { tone: 'attention', title: 'The USB connection broke off', body: <><p>{e.message}</p><p className="small muted">Nothing was written. Power-cycle the device (unplug power, hold Vol+ and Vol−, plug in) and try again, preferably on another port or cable.</p></>, actions: [retry, home] };
+      return { tone: 'attention', title: 'The USB connection broke off', body: <><p>{e.message}</p><p className="small muted">{safetyLine(e)} Power-cycle the device (unplug power, hold Vol+ and Vol−, plug in) and try again, preferably on another port or cable.</p></>, actions: [retry, home] };
     case 'device-timeout':
       return {
         tone: 'attention', title: e.details.waitingFor === 'adb' ? 'The device didn’t come back over ADB' : 'No device found',
         body: e.details.waitingFor === 'adb'
           ? <p>Check that the device runs LineageOS 24 and that <strong>Android debugging</strong> is on and allowed for this computer.</p>
-          : <p>Use a black USB 2.0 port or another cable, unplug other phones, then enter EDL again: unplug power, hold Vol+ and Vol−, plug in.</p>,
+          : <><p>Use a black USB 2.0 port or another cable, unplug other phones, then enter EDL again: unplug power, hold Vol+ and Vol−, plug in.</p>{e.safety !== 'untouched' && <p className="small muted">{safetyLine(e)}</p>}</>,
         actions: [retry, home],
       };
     case 'multiple-devices':
@@ -101,10 +111,12 @@ function copyFor(e: UiError, s: FlashSession, extra: { typed: string; setTyped: 
       const written = (e.details.written as string[]) ?? [];
       const notStarted = (e.details.notStarted as string[]) ?? [];
       const fraction = e.details.fraction as number | undefined;
+      const reason = e.details.reason as string | undefined;
       return {
-        tone: 'blocking', title: 'The device disconnected while writing',
+        tone: 'blocking',
+        title: reason === 'stopped' ? 'Stopped while writing' : reason === 'data-mismatch' ? 'The data sent didn’t match the image' : 'The device disconnected while writing',
         body: <>
-          <p>{String(e.details.partial)} may be incomplete. The tool doesn’t retry by itself.</p>
+          <p>{String(e.details.partial)} may be incomplete.{reason === 'data-mismatch' ? ' The image file changed or was read wrongly while it was sent; check the set (sha256sum -c SHA256SUMS) before flashing again.' : ''} The tool doesn’t retry by itself.</p>
           <div className="row" style={{ gap: 8, margin: '10px 0' }}>
             {written.map((p) => <span key={p} className="badge badge-ok">{p} written ✓</span>)}
             <span className="badge" style={{ background: 'var(--badSoft)', color: 'var(--bad)' }}>{String(e.details.partial)} partial{fraction !== undefined ? ` (${Math.round(fraction * 100)} %)` : ''}</span>

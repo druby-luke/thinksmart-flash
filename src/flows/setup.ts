@@ -60,7 +60,9 @@ export interface SetupItemResult {
 export const KS_IS_DEVICE_OWNER = `dumpsys device_policy | grep -q "admin=ComponentInfo{${KS.pkg}/"`;
 
 export function shizukuStartCommand(pmPathOutput: string): string {
-  const base = pmPathOutput.trim().replace(/^package:/, '');
+  // `pm path` can print several lines (split APKs): base.apk is the one we want.
+  const lines = pmPathOutput.trim().split('\n').map((l) => l.trim().replace(/^package:/, ''));
+  const base = lines.find((l) => l.endsWith('/base.apk')) ?? lines[0] ?? '';
   return base.replace(/base\.apk$/, 'lib/arm64/libshizuku.so');
 }
 

@@ -43,7 +43,7 @@ export async function writePlan(ctx: FlowContext, edl: EdlSession, plan: WritePl
           (p) => t.progress(p.bytesDone, p.bytesTotal), ctx.signal);
       } catch (e) {
         // Refused before the first byte (guards, a missing file): nothing new was written to this partition.
-        if (e instanceof FlashError && e.safety === 'untouched' && !e.details.fraction) {
+        if (e instanceof FlashError && e.safety === 'untouched' && !e.details.started && !e.details.fraction) {
           t.fail('Not written');
           if (written.length === 0) throw e;
           throw new FlashError(e.code, e.message, 'partial-write', { ...e.details, written, notStarted: plan.slice(plan.indexOf(item)).map((i) => i.partition) });
@@ -51,8 +51,11 @@ export async function writePlan(ctx: FlowContext, edl: EdlSession, plan: WritePl
         const fraction = e instanceof FlashError && typeof e.details.fraction === 'number' ? e.details.fraction : undefined;
         t.fail(fraction !== undefined ? `Partial (${Math.round(fraction * 100)} %)` : 'Interrupted');
         const notStarted = plan.slice(plan.indexOf(item) + 1).map((i) => i.partition);
+        // Why it stopped, so the card doesn't call a stop or a data mismatch a disconnect.
+        const reason = ctx.signal?.aborted || (e instanceof FlashError && e.code === 'cancelled') ? 'stopped'
+          : e instanceof FlashError && e.code === 'readback-mismatch' ? 'data-mismatch' : 'connection';
         throw new FlashError('disconnected-during-write', `${item.partition} may be incomplete.`, 'partial-write', {
-          written, partial: item.partition, fraction, notStarted, cause: e instanceof Error ? e.message : String(e),
+          written, partial: item.partition, fraction, notStarted, reason, cause: e instanceof Error ? e.message : String(e),
         });
       }
       written.push(item.partition);

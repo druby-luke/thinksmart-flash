@@ -70,6 +70,9 @@ export async function listSets(flashDir: string, reportsDir = join(dirname(flash
     if (!st.isDirectory()) continue;
     const sums = await text(join(dir, 'SHA256SUMS'));
     if (!sums) continue;
+    // When the images were made: SHA256SUMS keeps the build host's time (rsync -a); the folder's own time
+    // changes whenever a report is written into it.
+    const made = (await stat(join(dir, 'SHA256SUMS'))).mtime;
     const expanded = new Map<string, { bytes: number; sha256: string }>();
     for (const line of (await text(join(dir, 'EXPANDED.tsv')))?.split('\n') ?? []) {
       const [file, bytes, sha] = line.trim().split('\t');
@@ -100,7 +103,7 @@ export async function listSets(flashDir: string, reportsDir = join(dirname(flash
       verifiedOnTestUnit: !!summary && /^VERIFY OK$/m.test(summary) && verdict?.result !== 'FAIL',
       verdict,
       experiment: !PLAIN.test(name),
-      modified: st.mtime.toISOString(),
+      modified: made.toISOString(),
     });
   }
   // Newest build first; at the same build number the plain set before its variants.
@@ -127,7 +130,7 @@ export async function readLoader(path: string): Promise<LoaderInfo | null> {
  *  - ours: backup.json written by this tool (serial, files, complete)
  *  - legacy: the skill's layout (full-emmc.bin + rl/ + SHA256SUMS.full, serial from gpt.txt), complete when all three exist
  */
-export async function findBackup(backupsDir: string, serial: string): Promise<BackupSummary | null> {
+export async function findBackup(backupsDir: string, serial: string, opts: { simulated?: boolean } = {}): Promise<BackupSummary | null> {
   let names: string[];
   try {
     names = await readdir(backupsDir);
@@ -141,7 +144,14 @@ export async function findBackup(backupsDir: string, serial: string): Promise<Ba
     if (meta) {
       try {
         const b = JSON.parse(meta) as BackupSummary;
-        if (b.serial === serial) found.push({ ...b, dir });
+        if (b.serial !== serial) continue;
+        // Still there, at the size that was hashed? A deleted or truncated file makes the backup not count.
+        let intact = b.complete;
+        for (const f of opts.simulated ? [] : b.files) {
+          if (!intact) break;
+          intact = (await stat(join(dir, f.name)).then((x) => x.size, () => -1)) === f.bytes;
+        }
+        found.push({ ...b, dir, complete: intact });
       } catch { /* ignore broken metadata */ }
       continue;
     }
@@ -149,8 +159,9 @@ export async function findBackup(backupsDir: string, serial: string): Promise<Ba
     const log = ((await text(join(dir, 'gpt.txt'))) ?? '') + ((await text(join(dir, 'rf.log'))) ?? '');
     const m = log.match(/Serial:\s+(0x[0-9a-f]+)/i);
     if (!m || m[1]!.toLowerCase() !== serial.toLowerCase()) continue;
-    const complete = (await exists(join(dir, 'full-emmc.bin'))) && (await exists(join(dir, 'rl'))) && (await exists(join(dir, 'SHA256SUMS.full')));
     const verified = /RESULT: OK/.test((await text(join(dir, 'verify.log'))) ?? '');
+    // The skill's layout counts only when its own verification passed (backup_verify.py → verify.log).
+    const complete = verified && (await exists(join(dir, 'full-emmc.bin'))) && (await exists(join(dir, 'rl'))) && (await exists(join(dir, 'SHA256SUMS.full')));
     found.push({
       dir, serial, created: (await stat(dir)).mtime.toISOString(), complete,
       files: [{ name: `full-emmc.bin${verified ? ' (verify.log OK)' : ''}`, bytes: (await stat(join(dir, 'full-emmc.bin')).catch(() => ({ size: 0 }))).size, sha256: '' }],

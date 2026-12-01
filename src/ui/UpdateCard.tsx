@@ -21,6 +21,8 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
   const [job, setJob] = useState<Job | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
+  // A start request is on its way: no second one (the server refuses it too).
+  const [pending, setPending] = useState(false);
   const [, tick] = useState(0);
   const lastState = useRef<string | null>(null);
 
@@ -55,22 +57,29 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
   const readyBuild = s.sets.find((x) => x.tag === `flash-images-${readySet}` || x.tag === readySet)?.build ?? null;
   const newerLocal = readyBuild === null ? null : s.sets.find((x) => x.build !== null && x.build > readyBuild) ?? null;
   const start = async (allowResync = false) => {
-    if (!head) return;
+    if (!head || pending) return;
+    setPending(true);
     setStartError(null);
     if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
     try {
       await host.startBuild!(head.sha, allowResync);
     } catch (e) {
       setStartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPending(false);
     }
   };
   const download = async () => {
+    if (pending) return;
+    setPending(true);
     setStartError(null);
     if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
     try {
       await host.startDownload!();
     } catch (e) {
       setStartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPending(false);
     }
   };
   const updateTo = (tag: string) => {
@@ -129,7 +138,7 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
             <div className="row">
               {status.canBuild ? (
                 <>
-                  <button type="button" className="btn btn-primary" onClick={() => void start()}>Build {buildName(head.tag)} on the build PC</button>
+                  <button type="button" className="btn btn-primary" onClick={() => void start()} disabled={pending}>Build {buildName(head.tag)} on the build PC</button>
                   <span className="small muted">Incremental build ≈ 5–15 min. The ThinkSmart doesn’t need to be connected meanwhile.</span>
                 </>
               ) : (
@@ -147,7 +156,7 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
           </span>
           {status.release.local
             ? <span className="badge badge-ok">In your flash folder</span>
-            : <button type="button" className={`btn ${status.canBuild ? 'btn-ghost' : 'btn-primary'}`} onClick={() => void download()}>Download {buildName(status.release.tag)}</button>}
+            : <button type="button" className={`btn ${status.canBuild ? 'btn-ghost' : 'btn-primary'}`} onClick={() => void download()} disabled={pending}>Download {buildName(status.release.tag)}</button>}
         </div>
       )}
       {status?.releaseError && !status.canBuild && <p className="small muted">Releases: {status.releaseError}</p>}
@@ -177,7 +186,7 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
               <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{job.error}</p>
               {job.logPath && <p className="tiny muted mono" style={{ marginTop: 6 }}>Build log: {job.logPath}</p>}
               <div className="row" style={{ marginTop: 10 }}>
-                <button type="button" className="btn btn-ghost" onClick={() => void start()}>Try again</button>
+                <button type="button" className="btn btn-ghost" onClick={() => void start()} disabled={pending}>Try again</button>
                 {/resync/.test(job.error) && <button type="button" className="btn btn-danger" onClick={() => { if (confirm('Run resync-upstream.sh on the build host? It takes about an hour and resets the patched projects.')) void start(true); }}>Allow resync and build</button>}
               </div>
             </div>

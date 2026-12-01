@@ -348,4 +348,32 @@ describe('Sahara + Firehose (scripted device)', () => {
     expect(dev.zlps).toBe(4);
     expect(acked).toEqual([8192, data.length]);
   });
+
+  it('a failure inside the first region is reported as started (partly written), not "nothing written"', async () => {
+    const dev = new FakeEdl(1);
+    (dev as unknown as { mode: string }).mode = 'firehose';
+    const fh = new Firehose(dev);
+    await fh.configure();
+    fh.config.maxPayloadToTarget = 4096;
+    // The image ends after 6000 of 8192 bytes: the programmer already accepted the <program> and got data.
+    async function* short() { yield new Uint8Array(4096); yield new Uint8Array(1904); }
+    let started = false;
+    const err = await fh.program(4, 8192, short(), { regionBytes: 8192, onStarted: () => { started = true; } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(started).toBe(true);
+    expect(dev.writes.length).toBeGreaterThan(0);
+  });
+
+  it('never sends more than the partition length when the source runs long', async () => {
+    const dev = new FakeEdl(1);
+    (dev as unknown as { mode: string }).mode = 'firehose';
+    const fh = new Firehose(dev);
+    await fh.configure();
+    fh.config.maxPayloadToTarget = 4096;
+    let released = false;
+    async function* long() { try { yield new Uint8Array(4096).fill(1); yield new Uint8Array(4096).fill(2); yield new Uint8Array(4096).fill(3); } finally { released = true; } }
+    await fh.program(4, 5000, long(), { regionBytes: 8192 });
+    expect(dev.writes.reduce((a, b) => a + b, 0)).toBe(5120); // 5000 bytes padded to whole sectors, nothing more
+    expect(released).toBe(true); // the source was closed, not left open
+  });
 });

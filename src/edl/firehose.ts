@@ -159,52 +159,60 @@ export class Firehose {
     startSector: number,
     totalBytes: number,
     src: AsyncIterable<Uint8Array>,
-    opts: { onProgress?: (acked: number) => void; signal?: AbortSignal; regionBytes?: number; sectorBytes?: number } = {},
+    opts: { onProgress?: (acked: number) => void; onStarted?: () => void; signal?: AbortSignal; regionBytes?: number; sectorBytes?: number } = {},
   ): Promise<void> {
     const sectorBytes = opts.sectorBytes ?? 512;
     const payload = this.config.maxPayloadToTarget;
     const region = Math.max(payload, Math.floor((opts.regionBytes ?? 64 << 20) / payload) * payload);
     const pieces = exactPieces(src, payload);
     let acked = 0;
-    while (acked < totalBytes) {
-      opts.signal?.throwIfAborted();
-      const regionLen = Math.min(region, totalBytes - acked);
-      const sectors = Math.ceil(regionLen / sectorBytes);
-      const start = startSector + acked / sectorBytes;
-      await this.pipe.write(xml(
-        `<program SECTOR_SIZE_IN_BYTES="${sectorBytes}" num_partition_sectors="${sectors}" physical_partition_number="0" start_sector="${start}" />`,
-      ));
-      const ready = await this.response();
-      if (ready.value !== 'ACK' || ready.attrs.rawmode !== 'true') {
-        throw new FlashError('usb-protocol', `Firehose refused to write at sector ${start}: ${ready.logs.at(-1) ?? ready.value}`, 'untouched', { acked });
-      }
-      let sent = 0;
-      // Keep a few transfers in flight: awaiting each 1 MiB payload before sending the next one costs
-      // ~30 % throughput in Chromium. USB delivers transfers on one endpoint in order.
-      const inflight: Promise<void>[] = [];
-      const queue = (p: Promise<void>) => {
-        p.catch(() => undefined); // awaited below; avoid an unhandled-rejection report meanwhile
-        inflight.push(p);
-      };
-      while (sent < regionLen) {
-        const { value, done } = await pieces.next();
-        if (done || !value) throw new FlashError('image-corrupt', `The image ended after ${acked + sent} of ${totalBytes} bytes.`, 'untouched', { acked });
-        let data = value;
-        if (data.length % sectorBytes) {
-          const padded = new Uint8Array(Math.ceil(data.length / sectorBytes) * sectorBytes);
-          padded.set(data);
-          data = padded;
+    try {
+      while (acked < totalBytes) {
+        opts.signal?.throwIfAborted();
+        const regionLen = Math.min(region, totalBytes - acked);
+        const sectors = Math.ceil(regionLen / sectorBytes);
+        const start = startSector + acked / sectorBytes;
+        await this.pipe.write(xml(
+          `<program SECTOR_SIZE_IN_BYTES="${sectorBytes}" num_partition_sectors="${sectors}" physical_partition_number="0" start_sector="${start}" />`,
+        ));
+        const ready = await this.response();
+        if (ready.value !== 'ACK' || ready.attrs.rawmode !== 'true') {
+          throw new FlashError('usb-protocol', `Firehose refused to write at sector ${start}: ${ready.logs.at(-1) ?? ready.value}`, acked > 0 ? 'partial-write' : 'untouched', { acked });
         }
-        queue(this.pipe.write(data));
-        queue(this.pipe.write(new Uint8Array(0)));
-        sent += value.length;
-        while (inflight.length > 6) await inflight.shift();
+        // From here on the partition is being overwritten: any failure leaves it partly written.
+        opts.onStarted?.();
+        let sent = 0;
+        // Keep a few transfers in flight: awaiting each 1 MiB payload before sending the next one costs
+        // ~30 % throughput in Chromium. USB delivers transfers on one endpoint in order.
+        const inflight: Promise<void>[] = [];
+        const queue = (p: Promise<void>) => {
+          p.catch(() => undefined); // awaited below; avoid an unhandled-rejection report meanwhile
+          inflight.push(p);
+        };
+        while (sent < regionLen) {
+          const { value, done } = await pieces.next();
+          if (done || !value) throw new FlashError('image-corrupt', `The image ended after ${acked + sent} of ${totalBytes} bytes.`, 'untouched', { acked });
+          // Never send more than this region asked for, even if the source runs long.
+          let data = value.length > regionLen - sent ? value.subarray(0, regionLen - sent) : value;
+          if (data.length % sectorBytes) {
+            const padded = new Uint8Array(Math.ceil(data.length / sectorBytes) * sectorBytes);
+            padded.set(data);
+            data = padded;
+          }
+          queue(this.pipe.write(data));
+          queue(this.pipe.write(new Uint8Array(0)));
+          sent += Math.min(value.length, regionLen - sent);
+          while (inflight.length > 6) await inflight.shift();
+        }
+        await Promise.all(inflight);
+        const end = await this.response(30_000);
+        if (end.value !== 'ACK') throw new FlashError('usb-protocol', `Firehose write failed at sector ${start}: ${end.logs.at(-1) ?? 'NAK'}`, 'untouched', { acked });
+        acked += regionLen;
+        opts.onProgress?.(acked);
       }
-      await Promise.all(inflight);
-      const end = await this.response(30_000);
-      if (end.value !== 'ACK') throw new FlashError('usb-protocol', `Firehose write failed at sector ${start}: ${end.logs.at(-1) ?? 'NAK'}`, 'untouched', { acked });
-      acked += regionLen;
-      opts.onProgress?.(acked);
+    } finally {
+      // Release the source (an HTTP body or a file stream) also when the write stops early.
+      await pieces.return?.(undefined).catch(() => undefined);
     }
   }
 

@@ -5,6 +5,8 @@ export interface Commit { sha: string; short: string; subject: string; date: str
 export interface UpdateStatus {
   repo: string;
   branch: string;
+  /** The branch setting is "auto": `branch` is the highest bNN branch found. */
+  branchAuto?: boolean;
   head: (Commit & { tag: string }) | null;
   /** A local flash/ set built from exactly that commit. */
   localSet: string | null;

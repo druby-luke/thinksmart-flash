@@ -3,7 +3,7 @@ import { BACKUP_PARTITIONS, KIOSK_SATELLITE, WRITABLE } from '../core/device-pro
 import { planWrites } from '../core/plan.ts';
 import type { ImageSet, WritePlanItem } from '../core/types.ts';
 import type { FlashSession, SessionState } from '../flows/session.ts';
-import type { SettingKey, Settings } from '../host/host.ts';
+import type { McpInfo, SettingKey, Settings } from '../host/host.ts';
 import { buildLabel } from '../core/units.ts';
 import { PRESETS, type AnimationScale, type SetupOptions } from '../flows/setup.ts';
 import { bytes, eta, shortHash } from './format.ts';
@@ -53,7 +53,7 @@ export function Home({ s, session }: P) {
           </label>
         </div>
         {s.setsError && <p className="status-bad">Could not read the image sets: {s.setsError}</p>}
-        {!s.sets.length && !s.setsError && (
+        {s.setsLoaded && !s.sets.length && !s.setsError && (
           <div className="row" style={{ gap: 12 }}>
             <p className="muted grow" style={{ minWidth: 280 }}>
               No image sets yet. Put a <span className="mono">flash-images-&lt;tag&gt;</span> folder (with its <span className="mono">SHA256SUMS</span>) in the image sets folder, or choose another folder in Settings.
@@ -145,7 +145,9 @@ export function Backup({ s, session }: P) {
   const running = s.busy && s.screen === 'backup';
   const doneCount = s.tasks.backup.filter((x) => x.status === 'done').length;
   const active = s.tasks.backup.find((x) => x.status === 'active');
-  const t = { value: (doneCount / BACKUP_PARTITIONS.length) * 100 };
+  // With the full dump there is one more item: the whole eMMC (full-emmc.bin, about 7.3 GB).
+  const parts: string[] = [...BACKUP_PARTITIONS, ...(s.tasks.backup.some((x) => x.id === 'emmc') ? ['emmc'] : [])];
+  const t = { value: (doneCount / parts.length) * 100 };
   const serial = s.sahara?.serial ?? '';
   const fresh = s.tasks.backup.length > 0;
   return (
@@ -175,16 +177,16 @@ export function Backup({ s, session }: P) {
           <div className="row">
             <h2>{running ? 'Backing up' : 'Fresh backup'}</h2>
             <span className="grow" />
-            <span aria-live="polite" className="small muted">{running ? `${doneCount} of ${BACKUP_PARTITIONS.length} · ${active ? `${active.label} ${eta(active.etaS)}` : ''}` : 'Saved and verified'}</span>
+            <span aria-live="polite" className="small muted">{running ? `${doneCount} of ${parts.length} · ${active ? `${active.label} ${eta(active.etaS)}` : ''}` : 'Saved and verified'}</span>
           </div>
           <Bar value={running ? t.value : 100} done={!running} />
           <div className="grid-4">
-            {BACKUP_PARTITIONS.map((p) => {
+            {parts.map((p) => {
               const task = s.tasks.backup.find((x) => x.id === p);
               return (
                 <div key={p} className="chip">
                   <TaskIcon status={task?.status ?? 'pending'} />
-                  <span className="mono tiny">{p}</span>
+                  <span className="mono tiny">{p === 'emmc' ? 'full eMMC' : p}</span>
                   {task?.tag === 'unit-only' && <span className="tiny" style={{ marginLeft: 'auto', fontWeight: 600, color: 'var(--warn)' }}>unit-only</span>}
                 </div>
               );
@@ -193,7 +195,7 @@ export function Backup({ s, session }: P) {
         </section>
       )}
       {!s.backup && !running && !fresh && (
-        <label className="small row" style={{ gap: 8 }}><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />Also a full 7.3 GB eMMC dump (recommended for the first backup)</label>
+        <label className="small row" style={{ gap: 8 }}><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />Also a full 7.3 GB eMMC dump, user data included (recommended for the first backup; about 5 more minutes)</label>
       )}
     </div>
   );
@@ -577,8 +579,87 @@ export function SettingsScreen({ s, session }: P) {
         <button type="button" className="btn btn-ghost" onClick={() => session.goHome()}>Back to start</button>
         {status && <span className="small muted" role="status">{status}</span>}
       </div>
+      <McpSection session={session} />
       <UnitsSection s={s} session={session} />
     </div>
+  );
+}
+
+/** Settings → MCP server: the app serves its MCP tools at /mcp while this is on. */
+function McpSection({ session }: { session: P['session'] }) {
+  const host = session.host;
+  const [info, setInfo] = useState<McpInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => {
+    if (!host.getMcp) return;
+    const load = () => host.getMcp!().then((i) => { setInfo(i); setError(null); }, (e) => setError(String(e instanceof Error ? e.message : e)));
+    void load();
+    const t = setInterval(load, 5000); // shows when a client connects
+    return () => clearInterval(t);
+  }, [host]);
+  if (!host.getMcp) return null;
+  const toggle = async () => {
+    if (!info) return;
+    setBusy(true);
+    try {
+      setInfo(await host.setMcp!(!info.enabled));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const lines = info ? [
+    { id: 'claude', label: 'Claude Code (for all your projects; leave out -s user for this folder only)', text: `claude mcp add -s user --transport http thinksmart-flash ${info.url}` },
+    { id: 'json', label: 'Other clients (JSON config)', text: JSON.stringify({ mcpServers: { 'thinksmart-flash': { type: 'http', url: info.url } } }) },
+  ] : [];
+  const copy = (id: string, text: string) => {
+    const done = () => { setCopied(id); setTimeout(() => setCopied(null), 1500); };
+    // Fallback when the clipboard API is refused: select the line so Ctrl+C works.
+    const select = () => {
+      const el = document.getElementById(`mcp-line-${id}`);
+      if (el) window.getSelection()?.selectAllChildren(el);
+      setError('Copying isn’t allowed here: the line is selected, press Ctrl+C.');
+    };
+    if (!navigator.clipboard?.writeText) return select();
+    navigator.clipboard.writeText(text).then(done, select);
+  };
+  return (
+    <section aria-labelledby="mcp" className="card stack" style={{ gap: 14 }}>
+      <div className="row">
+        <h2 id="mcp">MCP server</h2>
+        {info && (info.enabled
+          ? <span className="badge badge-ok">Running</span>
+          : <span className="badge" style={{ background: 'var(--surface2)', color: 'var(--muted)' }}>Off</span>)}
+        <span className="grow" />
+        <button type="button" className={`btn ${info?.enabled ? 'btn-ghost' : 'btn-primary'}`} disabled={!info || busy} onClick={() => void toggle()}>
+          {info?.enabled ? 'Stop MCP server' : 'Start MCP server'}
+        </button>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        Lets an assistant such as Claude read the image sets, units and update mode, and start or follow a build. It can’t flash, back up or touch a device: that only happens here, by you. Only programs on this computer can reach it. The switch covers both ways in (this address, and <span className="mono">pnpm mcp</span> over stdio) and stays as you set it across restarts.
+      </p>
+      {error && <p className="small status-bad" style={{ margin: 0 }}>{error}</p>}
+      {info?.enabled && (
+        <>
+          <div className="small"><span className="muted">Address </span><span className="mono">{info.url}</span>
+            <span className="muted"> · {info.connections ? `${info.connections} connection${info.connections === 1 ? '' : 's'}${info.lastClient ? ` · last client: ${info.lastClient}` : ''}${info.lastAt ? ` · last request ${new Date(info.lastAt).toLocaleTimeString()}` : ''}` : 'no client has connected yet'}</span>
+          </div>
+          {lines.map((l) => (
+            <div key={l.id} className="stack" style={{ gap: 4 }}>
+              <span className="small" style={{ fontWeight: 600 }}>{l.label}</span>
+              <div className="row" style={{ gap: 8 }}>
+                <code id={`mcp-line-${l.id}`} className="mono small grow" style={{ background: 'var(--surface2, rgba(0,0,0,.04))', borderRadius: 8, padding: '8px 10px', overflowX: 'auto', whiteSpace: 'nowrap' }}>{l.text}</code>
+                <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 12px', fontSize: 13 }} onClick={() => copy(l.id, l.text)}>{copied === l.id ? 'Copied' : 'Copy'}</button>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+    </section>
   );
 }
 

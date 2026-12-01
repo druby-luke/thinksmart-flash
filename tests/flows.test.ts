@@ -121,6 +121,31 @@ describe('simulated device, end to end', () => {
     expect(session.getSnapshot().setupResults?.find((r) => r.id === 'owner')?.detail).toBe('set');
   });
 
+  it('the full-dump checkbox really adds the whole eMMC to the backup', async () => {
+    const { session, host } = make('clean-from-151');
+    await session.loadSets();
+    await session.start('clean');
+    await session.makeBackup(true);
+    const s = session.getSnapshot();
+    expect(s.error).toBeNull();
+    expect(s.tasks.backup.find((t) => t.id === 'emmc')).toMatchObject({ status: 'done', label: 'full eMMC' });
+    const files = [...host.backups.values()][0]!.files.map((f: { name: string }) => f.name);
+    expect(files).toContain('full-emmc.bin');
+    expect(s.backup?.dir).toMatch(/-full$/);
+  });
+
+  it('after "unknown loader", confirming continues on the same EDL session (Sahara\'s hello is used up)', async () => {
+    const { session } = make('loader-unknown');
+    await session.loadSets();
+    await session.start('update');
+    expect(session.getSnapshot().error?.code).toBe('loader-unknown');
+    await session.confirmUnknownLoader();
+    const s = session.getSnapshot();
+    expect(s.error).toBeNull();
+    expect(s.tasks.detect.find((t) => t.id === 'identity')?.detail).toMatch(/checked before/);
+    expect(s.tasks.detect.find((t) => t.id === 'adb')?.detail).toMatch(/Still in EDL from the last attempt/);
+  });
+
   it('flashing is locked without a backup', async () => {
     const { session } = make('update');
     await session.loadSets();

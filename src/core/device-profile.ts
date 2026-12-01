@@ -53,7 +53,7 @@ export const IMAGE_FOR: Record<WritablePartition, string> = {
   oem: 'metadata-wipe.img',
 };
 
-/** Partitions that are unique to one unit. Backed up, never written. */
+/** Partitions that are unique to one unit; always backed up. Never written by an update; a clean install writes only `oem` of these (WRITABLE). */
 export const UNIT_ONLY = ['persist', 'modemst1', 'modemst2', 'fsg', 'fsc', 'devinfo', 'config', 'oem'] as const;
 
 /** What a backup contains (in this order). */

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { currentJob, newestBuildBranch, startBuild, startDownload, tagFor, type Job } from '../server/update.ts';
+import { execFileSync } from 'node:child_process';
+import { currentJob, newestBuildBranch, startBuild, startDownload, tagFor, validBranch, validRepo, type Job } from '../server/update.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'tsf-update-'));
 const tools = join(dir, 'tools');
@@ -24,6 +25,7 @@ case "$*" in
   *"git rev-parse HEAD"*) echo "HEAD=${HEAD}"; ${o.dirty ? 'echo "DIRTY  M BoardConfig.mk"' : 'true'};;
   *"git fetch"*) echo ${o.ff === false ? 'NOTFF' : 'FF'};;
   *"git diff --name-only"*) printf '%s\\n' ${o.diff ?? 'device.mk'};;
+  *tsf-saved*) echo "SAVED frameworks/base";;
   *"checkout -q -B"*) echo "a1b2c3d b38: audio fix";;
   *apply-patches*) echo "patches applied";;
   *"m -j8"*) echo "build stopped (test)"; exit 7;;
@@ -81,7 +83,37 @@ describe('update mode', () => {
     expect(sw).toMatch(/kernel\/mainline\/msm8953-mainline reset -q --hard/);
     expect(sw).toMatch(/checkout -q -B b38 a1b2c3d/);
     expect(log.indexOf('checkout -q -B')).toBeLessThan(log.indexOf('apply-patches'));
+    // Local changes in the projects about to be reset are saved first, and the job says where.
+    expect(log.indexOf('tsf-saved')).toBeLessThan(log.indexOf('checkout -q -B'));
+    expect(j.log.join('\n')).toMatch(/saved local changes of 1 project\(s\) to \/work\/tsf-saved\//);
     expect(j.stages.find((s) => s.id === 'sync')!.status).toBe('done');
+  });
+
+  it('the busy check does not match its own shell (sshd runs it through bash -c)', () => {
+    const remote = readFileSync(join(__dirname, '..', 'server', 'update.ts'), 'utf8').match(/pgrep -af '([^']+)'/)![1]!;
+    // Run the same pattern the way sshd would: inside `bash -c "<command line containing the pattern>"`.
+    const out = execFileSync('bash', ['-c', `pgrep -af '${remote}' || true`], { encoding: 'utf8' });
+    expect(out.trim()).toBe('');
+  });
+
+  it('only one job at a time, also when two starts race (double click, UI + MCP)', async () => {
+    fakeHost({ busy: true });
+    const cfg = { repo: 'druby-luke/tsv-lineage', branch: 'b38', buildTools: tools, flashDir: flash };
+    const [a, b] = await Promise.allSettled([startBuild(cfg, SHA), startBuild(cfg, SHA)]);
+    expect([a.status, b.status].sort()).toEqual(['fulfilled', 'rejected']);
+    expect(((a.status === 'rejected' ? a : b) as PromiseRejectedResult).reason.message).toMatch(/already running/);
+    for (let i = 0; i < 200 && currentJob()?.state === 'running'; i++) await new Promise((r) => setTimeout(r, 25));
+  });
+
+  it('refuses repo and branch names that could reach the remote shell as something else', async () => {
+    expect(validRepo('druby-luke/tsv-lineage')).toBe(true);
+    expect(validRepo('x/y; rm -rf /')).toBe(false);
+    expect(validRepo('../x')).toBe(false);
+    expect(validBranch('b48')).toBe(true);
+    expect(validBranch('-upload-pack=evil')).toBe(false);
+    expect(validBranch('a..b')).toBe(false);
+    fakeHost({});
+    await expect(startBuild({ repo: 'x/y;id', branch: 'b38', buildTools: tools, flashDir: flash }, SHA)).rejects.toThrow(/Not a GitHub repo/);
   });
 
   it('refuses while another build runs', async () => {

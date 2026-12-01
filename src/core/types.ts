@@ -23,6 +23,7 @@ export interface ImageSet {
   verdict?: Verdict | null;
   /** Not a plain buildNN / buildNN-clean set (an A/B or experiment variant). Never the default choice. */
   experiment?: boolean;
+  /** When the images were made (SHA256SUMS time). */
   modified: string;
 }
 

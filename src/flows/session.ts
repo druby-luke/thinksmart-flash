@@ -40,6 +40,8 @@ export interface SessionState {
   sets: ImageSet[];
   setsError: string | null;
   selectedTag: string | null;
+  /** The image-set list has been read at least once (so an empty list means "none", not "still loading"). */
+  setsLoaded: boolean;
   device: { label: string; tone: DeviceTone };
   tasks: Record<StepId, Task[]>;
   steps: Record<StepId, StepState>;
@@ -85,7 +87,7 @@ const pendingSteps = (): Record<StepId, StepState> => ({ detect: 'pending', back
 
 export function initialState(): SessionState {
   return {
-    screen: 'home', mode: 'update', path: 'flash', sets: [], setsError: null, selectedTag: null,
+    screen: 'home', mode: 'update', path: 'flash', sets: [], setsError: null, selectedTag: null, setsLoaded: false,
     device: { label: 'No device connected', tone: 'none' }, tasks: emptyTasks(), steps: pendingSteps(),
     attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null, onDevice: null, deviceSetup: null,
     androidAfter: null, backup: null, plan: null, verifyRows: null, bootSeconds: null, setupResults: null, reportPath: null,
@@ -99,6 +101,8 @@ export class FlashSession {
   private readonly listeners = new Set<() => void>();
   private abort = new AbortController();
   private edl: EdlSession | null = null;
+  /** Identified in an attempt that stopped at the loader check; a retry continues on it (see DetectOptions.reuse). */
+  private heldEdl: { edl: EdlSession; sahara: SaharaInfo } | null = null;
   private adb: AdbSession | null = null;
   private lastAction: (() => Promise<void>) | null = null;
 
@@ -160,7 +164,12 @@ export class FlashSession {
       await fn(this.ctx());
       this.set((s) => ({ busy: false, steps: { ...s.steps, [step]: 'done' } }));
     } catch (e) {
-      const f = asFlashError(e);
+      let f = asFlashError(e);
+      // Errors from the protocol layer default to 'untouched'. After a complete write that's wrong: in verify
+      // the partitions are written but not (yet) verified; in boot they were written and verified.
+      if (f.safety === 'untouched' && (step === 'verify' || step === 'boot')) {
+        f = new FlashError(f.code, f.message, step === 'verify' ? 'written-unverified' : 'written-verified', f.details);
+      }
       const gone = f.code === 'disconnected-during-write' || f.code === 'boot-timeout';
       this.set((s) => ({
         busy: false, writing: false, attention: null,
@@ -178,9 +187,9 @@ export class FlashSession {
     try {
       const sets = await this.deps.host.listSets();
       const latest = sets.find((s) => s.verifiedOnTestUnit && !s.experiment) ?? sets.find((s) => !s.experiment) ?? sets[0] ?? null;
-      this.set({ sets, setsError: null, selectedTag: this.state.selectedTag ?? latest?.tag ?? null });
+      this.set({ sets, setsError: null, setsLoaded: true, selectedTag: this.state.selectedTag ?? latest?.tag ?? null });
     } catch (e) {
-      this.set({ setsError: e instanceof Error ? e.message : String(e) });
+      this.set({ setsError: e instanceof Error ? e.message : String(e), setsLoaded: true });
     }
   }
 
@@ -253,8 +262,11 @@ export class FlashSession {
 
   runDetect(opts: DetectOptions = {}) {
     return this.run('detect', 'detect', async (ctx) => {
-      const r = await detect(ctx, opts);
+      const r = await detect(ctx, { ...opts, reuse: this.heldEdl ?? undefined, onIdentified: (h) => { this.heldEdl = h; } });
+      this.heldEdl = null;
       this.edl = r.edl;
+      // Another unit than before (after a reconnect): confirmations given for the old one don't carry over.
+      if (this.state.sahara && this.state.sahara.serial !== r.sahara.serial) this.set({ gateAck: { untested: false, downgrade: false } });
       this.set({ sahara: r.sahara, androidBefore: r.android });
       await this.loadUnits();
       const u = this.state.unit;
@@ -291,7 +303,7 @@ export class FlashSession {
       if (!this.edl || !this.state.sahara) throw new Error('Not connected in EDL');
       const before = this.state.androidBefore;
       const label = `edl${before ? `-los${before.lineageVersion.split('.')[0]}-${before.deviceCommit ?? 'unknown'}` : ''}${fullDump ? '-full' : ''}`;
-      const b = await makeBackup(ctx, this.edl, this.state.sahara, label);
+      const b = await makeBackup(ctx, this.edl, this.state.sahara, label, fullDump);
       this.set({ backup: b });
     });
   }
@@ -307,7 +319,8 @@ export class FlashSession {
         throw new FlashError('gate', g.downgrade ? `This unit runs ${buildLabel(g.downgrade.from)}, newer than ${buildLabel(g.downgrade.to)}.` : g.rejected ? `The test pipeline rejected this build (${g.rejected.join(', ') || 'FAIL'}).` : 'This build hasn’t run on the test unit yet.', 'untouched');
       }
       const plan = planWrites(set, this.state.mode);
-      this.set({ plan });
+      // A new write makes any earlier readback result meaningless (reflash, rollback).
+      this.set((s) => ({ plan, verifyRows: null, steps: { ...s.steps, verify: 'pending' } }));
       await checkImages(ctx, set, plan);
       await writePlan(ctx, this.edl, plan, set);
     }).then(() => {
@@ -318,6 +331,7 @@ export class FlashSession {
   verify() {
     return this.run('verify', 'verify', async (ctx) => {
       if (!this.edl || !this.state.plan) throw new Error('Nothing to verify');
+      this.set({ verifyRows: null });
       const rows = await verifyPlan(ctx, this.edl, this.state.plan);
       this.set({ verifyRows: rows });
     });
@@ -344,6 +358,11 @@ export class FlashSession {
   reboot() {
     return this.run('boot', 'boot', async (ctx) => {
       if (!this.edl) throw new Error('Not connected in EDL');
+      // Not only the UI: the session itself never reboots after a write that didn't fully read back OK.
+      const rows = this.state.verifyRows;
+      if (this.state.plan?.length && !(rows?.length && rows.every((r) => r.ok))) {
+        throw new FlashError('readback-mismatch', 'Reboot stays locked until every written partition read back OK.', 'written-unverified', { rows: rows ?? [] });
+      }
       let r;
       try {
         const readBack = this.state.verifyRows?.length && this.state.verifyRows.every((v) => v.ok) ? this.selectedSet()?.tag ?? null : null;
@@ -550,9 +569,12 @@ export class FlashSession {
 
   private resetRun(patch: Partial<SessionState>) {
     this.abort = new AbortController();
+    // Let go of the USB interface (the device stays where it is), so other tools can use it.
+    for (const e of new Set([this.edl, this.heldEdl?.edl])) void e?.close?.().catch(() => undefined);
+    this.heldEdl = null;
     this.edl = null;
     this.adb = null;
-    const keep = { sets: this.state.sets, selectedTag: this.state.selectedTag, setsError: this.state.setsError, logs: this.state.logs, loader: this.state.loader };
+    const keep = { sets: this.state.sets, selectedTag: this.state.selectedTag, setsError: this.state.setsError, setsLoaded: this.state.setsLoaded, logs: this.state.logs, loader: this.state.loader };
     this.state = { ...initialState(), ...keep, mode: this.state.mode, ...patch };
     this.listeners.forEach((l) => l());
   }

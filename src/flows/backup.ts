@@ -17,16 +17,21 @@ export async function findBackup(ctx: FlowContext, sahara: SaharaInfo): Promise<
  * Reads every backup partition (unit-only ones included) and saves it with its hash.
  * Real devices stream the bytes to the host, which re-hashes the saved file; the simulator only reports sizes and hashes.
  */
-export async function makeBackup(ctx: FlowContext, edl: EdlSession, sahara: SaharaInfo, label: string): Promise<BackupSummary> {
+/**
+ * Reads every backup partition (and with `fullDump` the whole eMMC as full-emmc.bin, about 7.3 GB, userdata
+ * included: what `edl rf` makes) into a new backup folder. Each file is hashed while read and again on disk.
+ */
+export async function makeBackup(ctx: FlowContext, edl: EdlSession, sahara: SaharaInfo, label: string, fullDump = false): Promise<BackupSummary> {
   const writer = await ctx.host.createBackup(sahara.serial, label);
   log(ctx, `backup → ${writer.dir}`);
-  const trackers = BACKUP_PARTITIONS.map(
-    (p) => new TaskTracker(ctx, 'backup', p, p, '', (UNIT_ONLY as readonly string[]).includes(p) ? 'unit-only' : undefined),
+  const parts: string[] = [...BACKUP_PARTITIONS, ...(fullDump ? ['emmc'] : [])];
+  const trackers = parts.map(
+    (p) => new TaskTracker(ctx, 'backup', p, p === 'emmc' ? 'full eMMC' : p, '', (UNIT_ONLY as readonly string[]).includes(p) ? 'unit-only' : undefined),
   );
-  for (const [i, p] of BACKUP_PARTITIONS.entries()) {
+  for (const [i, p] of parts.entries()) {
     const t = trackers[i]!;
     t.start('Reading…');
-    const name = `${p}.img`;
+    const name = p === 'emmc' ? 'full-emmc.bin' : `${p}.img`;
     const sink = writer.openFile?.(name);
     const r = await edl.readForBackup(p, (pr) => t.progress(pr.bytesDone, pr.bytesTotal), ctx.signal, sink ? (c) => sink.write(c) : undefined);
     if (sink) await sink.close(r.bytes, r.sha256);

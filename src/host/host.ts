@@ -44,6 +44,18 @@ export interface ApkRelease {
   url: string;
 }
 
+export interface McpInfo {
+  enabled: boolean;
+  /** http://127.0.0.1:<port>/mcp */
+  url: string;
+  requests: number;
+  /** MCP sessions started (initialize calls) since the server was switched on. */
+  connections: number;
+  lastAt: string | null;
+  /** clientInfo.name of the last client that connected, e.g. "claude-code". */
+  lastClient: string | null;
+}
+
 export interface Host {
   listSets(): Promise<ImageSet[]>;
   getLoader(): Promise<LoaderInfo | null>;
@@ -62,6 +74,9 @@ export interface Host {
   recordInstall?(serial: string, run: Installed & { adbSerial?: string }): Promise<Unit>;
   /** Folders and files the tool uses (settings screen). */
   getSettings?(): Promise<Settings>;
+  /** The app's own MCP endpoint (/mcp): state, and the switch. */
+  getMcp?(): Promise<McpInfo>;
+  setMcp?(enabled: boolean): Promise<McpInfo>;
   saveSettings?(patch: Partial<Record<SettingKey, string | null>>): Promise<void>;
   /** Keeps a picked loader at the configured path (only when none is there yet). */
   rememberLoader?(bytes: Uint8Array): Promise<void>;
@@ -132,6 +147,14 @@ export class BrowserHost implements Host {
 
   getSettings(): Promise<Settings> {
     return this.json<Settings>('/api/config');
+  }
+
+  getMcp(): Promise<McpInfo> {
+    return this.json<McpInfo>('/api/mcp');
+  }
+
+  setMcp(enabled: boolean): Promise<McpInfo> {
+    return this.json<McpInfo>('/api/mcp', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }) });
   }
 
   async saveSettings(patch: Partial<Record<SettingKey, string | null>>): Promise<void> {

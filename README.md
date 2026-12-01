@@ -96,7 +96,7 @@ Build locally: `pnpm app` (run), `pnpm dist:linux` (AppImage; deb/rpm need `fpm`
 
 ## MCP server (for Claude and other assistants)
 
-`mcp/server.ts` is a [Model Context Protocol](https://modelcontextprotocol.io) server (stdio). An assistant can then answer "which build is newest and did it pass the tests?", "what runs on each unit?", or start and follow a build, by talking to the running app (desktop app on `127.0.0.1:47878`, or browser mode on `:8787`; override with `THINKSMART_FLASH_URL`).
+ThinkSmart Flash has a [Model Context Protocol](https://modelcontextprotocol.io) server (tools in `mcp/tools.ts`). An assistant can then answer "which build is newest and did it pass the tests?", "what runs on each unit?", or start and follow a build, by talking to the running app (desktop app on `127.0.0.1:47878`, or browser mode on `:8787`; override with `THINKSMART_FLASH_URL`).
 
 | Tool | What |
 |---|---|
@@ -110,12 +110,22 @@ Build locally: `pnpm app` (run), `pnpm dist:linux` (AppImage; deb/rpm need `fpm`
 
 It can't flash, back up or touch a device: USB stays in the app window, behind the person's clicks and confirmations.
 
+**From the app (easiest):** Settings → **MCP server** → **Start MCP server**. The app then serves the tools itself at `http://127.0.0.1:47878/mcp` (browser mode: `:8787`), shows how many requests came in and from which client, and gives the line to connect:
+
 ```bash
-pnpm mcp                                                     # run it (the app must be running)
-claude mcp add thinksmart-flash -- pnpm --dir /path/to/thinksmart-flash --silent mcp   # Claude Code
+claude mcp add -s user --transport http thinksmart-flash http://127.0.0.1:47878/mcp
 ```
 
-This repository also has a `.mcp.json`, so Claude Code opened here offers the server.
+It stays on across restarts until you stop it there. While it's off, `/mcp` answers 503 with "The MCP server is off…", which Claude shows as is, and the stdio server below refuses too: the switch is the one place to let assistants in. Only programs on this computer can reach it (127.0.0.1, with the same Host/Origin check as the rest of the app).
+
+**Over stdio** (for clients that start the server themselves; the app must be running, with the switch on):
+
+```bash
+pnpm mcp
+claude mcp add thinksmart-flash -- pnpm --dir /path/to/thinksmart-flash --silent mcp
+```
+
+This repository also has a `.mcp.json`, so Claude Code opened here offers the stdio server.
 
 ## Supported devices
 
@@ -239,7 +249,7 @@ Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, 
 | `src/ui/` | React screens, built from the D0 mockups |
 | `server/` | Companion server: app + `/api` (image sets, backups incl. the skill's legacy layout, loader, APKs, settings); `cli.ts` for browser mode |
 | `electron/` | The desktop app: runs the same server in-process, answers the USB chooser for the pinned IDs only |
-| `mcp/` | MCP server: image sets, units, update mode and builds for assistants (no device access) |
+| `mcp/` | MCP tools (image sets, units, update mode, builds; no device access): served by the app at `/mcp` when switched on, or over stdio (`pnpm mcp`) |
 | `build/` | App icon, udev rule, rpm/deb install scripts (electron-builder config: `electron-builder.yml`) |
 
 The Firehose programmer is never bundled: it's read from `~/ThinkSmartView/image/` (see PLAN.md §10).

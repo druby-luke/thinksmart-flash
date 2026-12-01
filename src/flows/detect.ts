@@ -19,6 +19,14 @@ export interface DetectResult {
 export interface DetectOptions {
   /** The person typed the confirmation for a Lenovo-signed loader that is not on the known-good list. */
   allowUnknownLoader?: boolean;
+  /**
+   * An EDL session from the previous attempt that stopped after the identity check and before the loader
+   * went up (loader missing / unknown). Sahara's hello is already used up on it: a new session on the same
+   * device would hear nothing and end in a reset, so the retry continues on this one.
+   */
+  reuse?: { edl: EdlSession; sahara: SaharaInfo };
+  /** Gets the EDL session once identified (to keep for a retry), and null once the loader upload starts. */
+  onIdentified?: (held: { edl: EdlSession; sahara: SaharaInfo } | null) => void;
 }
 
 const short = (h: string) => `${h.slice(0, 8)}…${h.slice(-4)}`;
@@ -40,22 +48,32 @@ export async function detect(ctx: FlowContext, opts: DetectOptions = {}): Promis
     storage: new TaskTracker(ctx, 'detect', 'storage', 'Storage and partition table', 'eMMC + both GPT copies'),
   };
 
-  ctx.emit({ type: 'device', label: 'Looking for a ThinkSmart…', tone: 'busy' });
-  t.adb.start();
+  let android: AndroidInfo | null = null;
+  let edl: EdlSession;
   let first: Session | null = null;
-  try {
-    first = await ctx.gateway.connect();
-  } catch (e) {
-    if (!(e instanceof FlashError) || e.code !== 'device-timeout') {
-      t.adb.fail();
-      throw e;
+
+  if (opts.reuse) {
+    t.adb.skip('Still in EDL from the last attempt');
+    t.bootloader.skip('');
+    t.fastboot.skip('');
+    t.toEdl.skip('');
+    t.edl.done('Same session as before');
+  } else {
+    ctx.emit({ type: 'device', label: 'Looking for a ThinkSmart…', tone: 'busy' });
+    t.adb.start();
+    try {
+      first = await ctx.gateway.connect();
+    } catch (e) {
+      if (!(e instanceof FlashError) || e.code !== 'device-timeout') {
+        t.adb.fail();
+        throw e;
+      }
     }
   }
 
-  let android: AndroidInfo | null = null;
-  let edl: EdlSession;
-
-  if (first?.mode === 'adb') {
+  if (opts.reuse) {
+    edl = opts.reuse.edl;
+  } else if (first?.mode === 'adb') {
     android = await first.info();
     t.adb.done(`LineageOS ${android.lineageVersion} · ${android.deviceCommit ?? 'commit unknown'} · ${android.abi}`);
     ctx.emit({ type: 'device', label: `ADB · ${android.serial}`, tone: 'ok' });
@@ -108,7 +126,7 @@ export async function detect(ctx: FlowContext, opts: DetectOptions = {}): Promis
 
   ctx.emit({ type: 'device', label: 'EDL · 05c6:9008', tone: 'ok' });
 
-  const sahara = await t.identity.run(async () => {
+  const sahara = opts.reuse ? opts.reuse.sahara : await t.identity.run(async () => {
     const s = await edl.identify();
     log(ctx, `sahara HWID ${s.hwid} PK_HASH ${short(s.pkHash)} serial ${s.serial}`);
     if (s.hwid !== DEVICE.hwid || s.pkHash !== DEVICE.pkHash) {
@@ -116,6 +134,8 @@ export async function detect(ctx: FlowContext, opts: DetectOptions = {}): Promis
     }
     return s;
   }, (s) => `HWID ${s.hwid} · PK_HASH ${short(s.pkHash)} · match`);
+  if (opts.reuse) t.identity.done(`HWID ${sahara.hwid} · PK_HASH ${short(sahara.pkHash)} · match (checked before)`);
+  opts.onIdentified?.({ edl, sahara });
   ctx.emit({ type: 'device', label: `EDL · 05c6:9008 · …${sahara.serial.slice(-4)}`, tone: 'ok' });
 
   const { loader, verdict } = await t.loader.run(async () => {
@@ -130,6 +150,7 @@ export async function detect(ctx: FlowContext, opts: DetectOptions = {}): Promis
     if (!verdict.knownGood && !opts.allowUnknownLoader) {
       throw new FlashError('loader-unknown', verdict.note, 'untouched', { sha256: loader.sha256 });
     }
+    opts.onIdentified?.(null); // from here on a retry needs a fresh EDL start
     await edl.uploadLoader(loader);
     log(ctx, `loader ${short(loader.sha256)} uploaded (${verdict.knownGood ? 'known-good' : 'untested, confirmed'})`);
     return { loader, verdict };

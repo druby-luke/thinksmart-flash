@@ -9,6 +9,9 @@
 // patches of another branch stay in the tree). The build tree is shared with other work, so the job:
 //   - refuses while another build runs, or when tracked files in the device tree are modified;
 //   - refuses when a local branch of that name has commits GitHub doesn't (checkout -B would drop them);
+//   - before resetting the patched projects and the kernel, saves whatever is changed or untracked there
+//     (git diff + a tar of untracked files) to /work/tsf-saved/<time>-<tag>/: after a build those projects hold
+//     the previous branch's patches (apply-patches.sh uses `git apply`), but they may also hold someone's work;
 //   - never starts a manifest resync (about an hour, rewrites the source tree) on its own.
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -33,6 +36,13 @@ export interface UpdateConfig {
 }
 
 const UA = { 'user-agent': 'thinksmart-flash', accept: 'application/vnd.github+json' };
+
+/** owner/name as GitHub allows it; these go into URLs and into a shell command on the build host. */
+const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.][A-Za-z0-9_.-]*$/;
+/** A branch name safe for the remote shell: no leading '-' (it would read as an option), no '..'. */
+const BRANCH = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/;
+export const validRepo = (r: string) => REPO.test(r);
+export const validBranch = (b: string) => BRANCH.test(b);
 
 /** Branch b48 → build48; else a subject "b38: …" → build38; anything else gh-<short>. The flash/ naming of build-test.sh. */
 export function tagFor(c: Commit, branch?: string): string {
@@ -104,6 +114,7 @@ export async function updateStatus(cfg: UpdateConfig, fresh = false): Promise<Up
   try {
     const branch = await resolveBranch(cfg);
     base.branch = branch;
+    base.branchAuto = !cfg.branch || cfg.branch === 'auto';
     const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${branch}`, { headers: UA });
     if (!r.ok) throw new Error(`GitHub ${r.status}`);
     const head = commitOf(await r.json());
@@ -181,10 +192,11 @@ function logLine(l: string) {
 class JobError extends Error {}
 
 /** Runs a command; resolves with stdout (stderr goes to the log). */
-function run(cmd: string, args: string[], opts: { quiet?: boolean } = {}): Promise<string> {
+function run(cmd: string, args: string[], opts: { quiet?: boolean; untracked?: boolean } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    child = p;
+    // The progress poll runs beside the build: it must not replace the build's handle (Stop kills `child`).
+    if (!opts.untracked) child = p;
     let out = '';
     const take = (b: Buffer, isErr: boolean) => {
       const t = b.toString('utf8');
@@ -195,7 +207,7 @@ function run(cmd: string, args: string[], opts: { quiet?: boolean } = {}): Promi
     p.stderr.on('data', (b: Buffer) => take(b, true));
     p.on('error', reject);
     p.on('close', (code, signal) => {
-      child = null;
+      if (child === p) child = null;
       if (job?.state === 'cancelled') return reject(new JobError('Stopped by you.'));
       if (code === 0) resolve(out);
       else if (code === 255 && /connect to host|Connection (refused|timed out)|No route to host|Could not resolve/i.test(job?.log.slice(-5).join('\n') ?? '')) {
@@ -205,14 +217,27 @@ function run(cmd: string, args: string[], opts: { quiet?: boolean } = {}): Promi
   });
 }
 
+/** Set synchronously before the first await of a start, so a double click (or the UI and MCP at once) can't start two jobs. */
+let starting = false;
+
 export async function startBuild(cfg: UpdateConfig, sha: string, opts: { allowResync?: boolean } = {}): Promise<Job> {
-  if (job?.state === 'running') throw new Error('A build is already running.');
+  if (job?.state === 'running' || starting) throw new Error('A build or download is already running.');
+  starting = true;
+  try {
+    return await startBuildClaimed(cfg, sha, opts);
+  } finally {
+    starting = false;
+  }
+}
+
+async function startBuildClaimed(cfg: UpdateConfig, sha: string, opts: { allowResync?: boolean }): Promise<Job> {
   if (!cfg.buildTools) throw new Error('No build host is configured.');
+  if (!validRepo(cfg.repo)) throw new Error(`Not a GitHub repo name: ${cfg.repo}`);
   const env = await readLocalEnv(cfg.buildTools);
   if (!env?.TSV_HOST || !env.TSV_RROOT) throw new Error(`No TSV_HOST / TSV_RROOT in ${join(cfg.buildTools, 'local.env')}.`);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Expected a full commit SHA.');
   const branch = await resolveBranch(cfg);
-  if (!/^[A-Za-z0-9._/-]+$/.test(branch)) throw new Error(`Odd branch name: ${branch}`);
+  if (!validBranch(branch)) throw new Error(`Odd branch name: ${branch}`);
   const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${sha}`, { headers: UA });
   if (!r.ok) throw new Error(`${sha.slice(0, 7)} is not on GitHub (${r.status}).`);
   const commit = commitOf(await r.json());
@@ -226,11 +251,16 @@ export async function startBuild(cfg: UpdateConfig, sha: string, opts: { allowRe
   return job;
 }
 
+/** While the compile runs: stops this build's container on the build host (found by its log path). */
+let stopRemote: (() => void) | null = null;
+
 export function cancelBuild(): boolean {
   if (job?.state !== 'running') return false;
   job.state = 'cancelled';
   job.endedAt = Date.now();
   child?.kill('SIGTERM');
+  // Killing the local ssh doesn't stop `podman run` on the build host (no tty): stop that container too.
+  stopRemote?.();
   emit();
   return true;
 }
@@ -242,7 +272,8 @@ async function runJob(cfg: UpdateConfig, env: Env, c: Commit, branch: string, ta
   const DEV = 'device/lenovo/thinksmart';
   const setDir = join(cfg.flashDir, `flash-images-${tag}`);
   const rroot = env.TSV_RROOT!;
-  job!.logPath = `${env.TSV_HOST}:${rroot}/work/${tag}.log`;
+  // Shown on the page: the path only, not user@host.
+  job!.logPath = `${rroot}/work/${tag}.log (on the build host)`;
   let current: StageId = 'check';
   const begin = (id: StageId, detail = '') => { current = id; stage(id, { status: 'active', detail }); };
   try {
@@ -259,7 +290,7 @@ async function runJob(cfg: UpdateConfig, env: Env, c: Commit, branch: string, ta
       }
       throw new JobError(`flash/flash-images-${tag} exists but was built from ${dc.split(' ')[0] || 'another commit'}. Rename or remove it first.`);
     }
-    const busy = (await onHost(`pgrep -af 'soong_ui|[n]inja -f|repo sync' | head -3 || true`, true)).trim();
+    const busy = (await onHost(`pgrep -af '[s]oong_ui|[n]inja -f|[r]epo sync' | head -3 || true`, true)).trim();
     if (busy) throw new JobError(`Another build is running on the build host:\n${busy}`);
     const st = await inBox(`cd ${DEV} && echo "HEAD=$(git rev-parse HEAD)" && git status --porcelain --untracked-files=no | sed 's/^/DIRTY /' && { test -e /work/flash-images-${tag}/DEVICE-COMMIT && echo "REMOTESET=$(cat /work/flash-images-${tag}/DEVICE-COMMIT)" || true; }`, true);
     const head = st.match(/^HEAD=([0-9a-f]{40})/m)?.[1];
@@ -289,6 +320,11 @@ async function runJob(cfg: UpdateConfig, env: Env, c: Commit, branch: string, ta
         throw new JobError('The manifest changed: this build needs a full resync (resync-upstream.sh, about an hour, rewrites the source tree). Start it with "Allow resync", or run it by hand.');
       }
       const resetPatched = `for p in $(find ${DEV}/patches -name '*.patch' -exec dirname {} \\; | sort -u | sed "s#^${DEV}/patches/##"); do [ -e "$p/.git" ] || continue; git -C "$p" reset -q --hard && git -C "$p" clean -fdq; done`;
+      // Keep a copy of anything changed in the projects about to be reset (see the header).
+      const saveDir = `/work/tsf-saved/${new Date().toISOString().replace(/[:.]/g, '-')}-${tag}`;
+      const saved = await inBox(`for p in $(find ${DEV}/patches -name '*.patch' -exec dirname {} \\; | sort -u | sed "s#^${DEV}/patches/##") kernel/mainline/msm8953-mainline; do [ -e "$p/.git" ] || continue; [ -n "$(git -C "$p" status --porcelain)" ] || continue; mkdir -p "${saveDir}/$p" && git -C "$p" diff --binary HEAD > "${saveDir}/$p/changes.diff" && git -C "$p" ls-files --others --exclude-standard -z | tar -C "$p" --null -T - -cf "${saveDir}/$p/untracked.tar" && echo "SAVED $p"; done`, true);
+      const savedN = saved.split('\n').filter((l) => l.startsWith('SAVED ')).length;
+      if (savedN) logLine(`saved local changes of ${savedN} project(s) to ${saveDir} before resetting them`);
       await inBox(`set -e; ${resetPatched}; git -C kernel/mainline/msm8953-mainline reset -q --hard; git -C kernel/mainline/msm8953-mainline clean -fdq; git -C ${DEV} checkout -q -B ${branch} ${c.sha}; git -C ${DEV} log --oneline -1`);
       if (manifest) {
         logLine('resync-upstream.sh (long)…');
@@ -302,13 +338,18 @@ async function runJob(cfg: UpdateConfig, env: Env, c: Commit, branch: string, ta
       // 4. build, with the ninja progress from the log on the build host
       begin('build', 'm bootimage recoveryimage systemimage vendorimage');
       const poll = setInterval(() => {
-        void run('bash', [remote, '--host', `tail -c 400 ${rroot}/work/${tag}.log 2>/dev/null | tr '\\r' '\\n' | grep -v '^$' | tail -1`], { quiet: true })
+        void run('bash', [remote, '--host', `tail -c 400 ${rroot}/work/${tag}.log 2>/dev/null | tr '\\r' '\\n' | grep -v '^$' | tail -1`], { quiet: true, untracked: true })
           .then((t) => { const l = t.trim(); if (l && job?.state === 'running') stage('build', { detail: l.slice(0, 160) }); }, () => undefined);
       }, 15_000);
+      // Stop → stop exactly this build's container: its command line contains its own log path.
+      stopRemote = () => {
+        void run('bash', [remote, '--host', `podman ps --no-trunc --format '{{.ID}} {{.Command}}' | grep -F '/work/${tag}.log' | cut -d' ' -f1 | xargs -r podman stop -t 10`], { quiet: true, untracked: true }).catch(() => undefined);
+      };
       try {
         await inBox(`source build/envsetup.sh >/dev/null && lunch lineage_thinksmart cp2a userdebug >/dev/null && m -j8 bootimage recoveryimage systemimage vendorimage > /work/${tag}.log 2>&1; e=$?; tail -3 /work/${tag}.log; exit $e`);
       } finally {
         clearInterval(poll);
+        stopRemote = null;
       }
       stage('build', { status: 'done', detail: 'build OK' });
 
@@ -410,7 +451,17 @@ export async function latestReleaseSet(repo: string): Promise<ReleaseSet | null>
 }
 
 export async function startDownload(cfg: UpdateConfig & { releaseRepo: string }): Promise<Job> {
-  if (job?.state === 'running') throw new Error('A build or download is already running.');
+  if (job?.state === 'running' || starting) throw new Error('A build or download is already running.');
+  starting = true;
+  try {
+    return await startDownloadClaimed(cfg);
+  } finally {
+    starting = false;
+  }
+}
+
+async function startDownloadClaimed(cfg: UpdateConfig & { releaseRepo: string }): Promise<Job> {
+  if (!validRepo(cfg.releaseRepo)) throw new Error(`Not a GitHub repo name: ${cfg.releaseRepo}`);
   const rel = await latestReleaseSet(cfg.releaseRepo);
   if (!rel) throw new Error(`No image set release in ${cfg.releaseRepo}.`);
   const setDir = join(cfg.flashDir, `flash-images-${rel.tag}`);
