@@ -43,11 +43,15 @@ export interface Gate {
   downgrade: { from: string; to: string } | null;
 }
 
-export function gateFor(unit: Unit | null, set: ImageSet, units: Unit[]): Gate {
+/**
+ * `onDevice` is what the unit runs according to its own boot partition (src/flows/installed.ts); it wins over
+ * the registry, which misses installs done by the shell tools or another PC.
+ */
+export function gateFor(unit: Unit | null, set: ImageSet, units: Unit[], onDevice?: { tag: string; build: number | null } | null): Gate {
   // No test unit yet (the very first unit): nothing to wait for, that unit becomes the test unit.
   const hasTestUnit = units.some((u) => u.role === 'test');
   const untested = hasTestUnit && unit?.role !== 'test' && !testedOnTestUnit(set, units);
-  const from = unit?.installed;
+  const from = onDevice ?? unit?.installed;
   const downgrade = from && from.build !== null && set.build !== null && set.build < from.build ? { from: from.tag, to: set.tag } : null;
   return { untested, downgrade };
 }

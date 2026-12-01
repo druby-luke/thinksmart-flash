@@ -1,5 +1,5 @@
 // The desktop app (PLAN.md §12): the same page and the same companion server as browser mode, inside
-// Electron. The server runs in this process on a random 127.0.0.1 port; the page talks to the ThinkSmart
+// Electron. The server runs in this process on a fixed 127.0.0.1 port (see startOnStablePort); the page talks to the ThinkSmart
 // with Chromium's own WebUSB. The app answers the device chooser itself, for the pinned ThinkSmart IDs only,
 // so there is no picker, not even after EDL re-enumerates.
 
@@ -45,6 +45,38 @@ const t0 = Date.now();
 /** Smoke mode: breadcrumbs with timestamps, so a CI log shows where startup stops. */
 const crumb = (what: string) => { if (smoke) process.stdout.write(`smoke +${((Date.now() - t0) / 1000).toFixed(1)}s ${what}\n`); };
 crumb('main module loaded');
+/**
+ * The page's origin is http://127.0.0.1:<port>, and the browser keeps everything per origin: the page's ADB key
+ * (IndexedDB), its settings and the USB permissions. A new port every launch would mean a new ADB key, so the
+ * ThinkSmart would ask "Allow USB debugging?" every time. So the app keeps one port (port.json in userData) and
+ * only picks another (and remembers it) when something else has taken it. Smoke runs use any free port.
+ */
+async function startOnStablePort(userData: string): Promise<RunningServer> {
+  const { readFileSync, writeFileSync, mkdirSync } = await import('node:fs');
+  const opts = { root: app.getAppPath(), defaults: defaults(), localConfigPath: join(userData, 'config.json'), simDir: join(userData, 'simulator') };
+  if (smoke) return startServer({ ...opts, port: 0 });
+  const file = join(userData, 'port.json');
+  let port = PREFERRED_PORT;
+  try {
+    const p = Number((JSON.parse(readFileSync(file, 'utf8')) as { port?: unknown }).port);
+    if (Number.isInteger(p) && p > 1024 && p < 65536) port = p;
+  } catch { /* first launch */ }
+  let s: RunningServer;
+  try {
+    s = await startServer({ ...opts, port });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+    console.warn(`port ${port} is in use; picking another one (the device may ask to allow USB debugging once more)`);
+    s = await startServer({ ...opts, port: 0 });
+  }
+  if (s.port !== port || !existsSync(file)) {
+    mkdirSync(userData, { recursive: true });
+    writeFileSync(file, JSON.stringify({ port: s.port }) + '\n');
+  }
+  return s;
+}
+const PREFERRED_PORT = 47878;
+
 // In smoke mode, keep the server's warnings for the report (a GUI app's console isn't visible on Windows CI).
 const warnings: string[] = [];
 if (smoke) {
@@ -111,13 +143,7 @@ async function main() {
   crumb('app ready');
   await offerUdevRule();
   const userData = app.getPath('userData');
-  server = await startServer({
-    root: app.getAppPath(),
-    defaults: defaults(),
-    localConfigPath: join(userData, 'config.json'),
-    simDir: join(userData, 'simulator'),
-    port: 0,
-  });
+  server = await startOnStablePort(userData);
   const origin = new URL(server.url).origin;
   crumb(`server on ${server.url}`);
 

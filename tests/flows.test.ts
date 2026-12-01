@@ -241,6 +241,19 @@ describe('units registry, gate and rollback (P7 part B)', () => {
     expect(session.getSnapshot().error).toBeNull();
   });
 
+  it('the downgrade guard reads the build from the boot partition when the registry is stale', async () => {
+    // The registry says b15, but the unit runs b33 (flashed by the shell tools, say): picking b15 is a downgrade.
+    const old = good('flash-images-build15-clean', 15);
+    const units = [{ serial: SIM_SERIAL, name: 'Unit 1', role: 'test' as const, installed: old, history: [old] }];
+    const { session } = make('update', { units });
+    await toFlash(session, 'flash-images-build33', 'update'); // writes b33 (no reboot: the registry isn't told)
+    expect(session.getSnapshot().error).toBeNull();
+    await session.runDetect();
+    expect(session.getSnapshot().onDevice?.tag).toBe('flash-images-build33');
+    session.selectSet('flash-images-build15-clean');
+    expect(session.gate()?.downgrade).toEqual({ from: 'flash-images-build33', to: 'flash-images-build15-clean' });
+  });
+
   it('no boot: the failure is recorded and "flash previous build" flashes the last good one', async () => {
     const prev = good('flash-images-build15-clean', 15);
     const units = [{ serial: SIM_SERIAL, name: 'Unit 1', role: 'test' as const, installed: prev, history: [prev] }];

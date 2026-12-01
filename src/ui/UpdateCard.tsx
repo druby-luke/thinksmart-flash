@@ -52,6 +52,8 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
   const head = status?.head ?? null;
   const running = job?.state === 'running';
   const readySet = status?.localSet ?? (job?.state === 'done' ? job.tag : null);
+  const readyBuild = s.sets.find((x) => x.tag === `flash-images-${readySet}` || x.tag === readySet)?.build ?? null;
+  const newerLocal = readyBuild === null ? null : s.sets.find((x) => x.build !== null && x.build > readyBuild) ?? null;
   const start = async (allowResync = false) => {
     if (!head) return;
     setStartError(null);
@@ -103,7 +105,11 @@ export function UpdateCard({ s, session }: { s: SessionState; session: FlashSess
           <div className="row">
             <span className="badge badge-ok">Up to date · built as flash-images-{readySet}</span>
             <span className="grow" />
-            {s.selectedTag !== `flash-images-${readySet}` && (
+            {newerLocal ? (
+              // GitHub's tsv-dev is behind a local set (built from another branch): never offer the older one
+              // with the same big button as the newest build below.
+              <span className="small muted">Your image sets have a newer build: {buildName(newerLocal.tag.replace(/^flash-images-/, ''))}</span>
+            ) : s.selectedTag !== `flash-images-${readySet}` && (
               <button type="button" className="btn btn-primary" onClick={() => updateTo(readySet)}>Update a ThinkSmart to {buildName(readySet)}</button>
             )}
           </div>

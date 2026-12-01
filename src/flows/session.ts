@@ -16,6 +16,7 @@ import { bootAndCheck } from './boot.ts';
 import { log, type Attention, type DeviceTone, type FlowContext, type FlowEvent, type StepId, type Task } from './context.ts';
 import { detect, type DetectOptions } from './detect.ts';
 import { checkImages, writePlan } from './flash.ts';
+import { identifyInstalled, type OnDevice } from './installed.ts';
 import { applySetup, type SetupItemResult, type SetupOptions } from './setup.ts';
 import { verifyPlan, type VerifyRow } from './verify.ts';
 
@@ -59,6 +60,8 @@ export interface SessionState {
   /** Units registry: all units, and the one connected now (by Sahara serial). */
   units: Unit[];
   unit: Unit | null;
+  /** The build on the unit, from its boot partition (null = not checked or no local set matches). */
+  onDevice: OnDevice | null;
   /** Typed confirmations for the gate (PLAN.md §11): an untested build on a normal unit, a downgrade. */
   gateAck: { untested: boolean; downgrade: boolean };
   /** The Firehose programmer that will be used (configured path or a picked file). */
@@ -82,7 +85,7 @@ export function initialState(): SessionState {
   return {
     screen: 'home', mode: 'update', path: 'flash', sets: [], setsError: null, selectedTag: null,
     device: { label: 'No device connected', tone: 'none' }, tasks: emptyTasks(), steps: pendingSteps(),
-    attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null,
+    attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null, onDevice: null,
     androidAfter: null, backup: null, plan: null, verifyRows: null, bootSeconds: null, setupResults: null, reportPath: null,
     usbPermissionNeeded: null, loader: null, loaderError: null,
     units: [], unit: null, gateAck: { untested: false, downgrade: false },
@@ -256,6 +259,12 @@ export class FlashSession {
         ctx.emit({ type: 'device', label: `EDL · ${u.name}${u.role === 'test' ? ' (test unit)' : ''} · …${r.sahara.serial.slice(-4)}`, tone: 'ok' });
         log(ctx, `unit: ${u.name} (${u.role}), installed ${u.installed ? buildLabel(u.installed.tag) : 'unknown'}`);
       } else log(ctx, `unit ${r.sahara.serial} is new to the units registry`);
+      this.set({ onDevice: null });
+      if (r.edl) {
+        const onDevice = await identifyInstalled(ctx, r.edl, this.state.sets);
+        this.set({ onDevice });
+        if (onDevice && u?.installed && u.installed.tag !== onDevice.tag) log(ctx, `units registry said ${buildLabel(u.installed.tag)}; the device runs ${buildLabel(onDevice.tag)}`);
+      }
       const b = await findBackup(ctx, r.sahara);
       this.set({ backup: b });
     });
@@ -448,7 +457,7 @@ export class FlashSession {
   gate(): Gate | null {
     const set = this.selectedSet();
     if (!set || !this.state.sahara) return null;
-    return gateFor(this.state.unit, set, this.state.units);
+    return gateFor(this.state.unit, set, this.state.units, this.state.onDevice);
   }
 
   ackGate(kind: 'untested' | 'downgrade', ok: boolean) {
@@ -487,7 +496,8 @@ export class FlashSession {
     if (!prev) return;
     this.log(`rollback to ${prev.tag}`);
     this.selectSet(prev.tag);
-    this.set({ mode: 'update', gateAck: { untested: false, downgrade: false } });
+    // Going back is a downgrade by definition; "Flash previous build" is the confirmation.
+    this.set({ mode: 'update', gateAck: { untested: false, downgrade: true } });
     return this.reconnectAndFlash();
   }
 
