@@ -1,6 +1,6 @@
 {
   "name": "thinksmart-flash",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Flash and set up a Lenovo ThinkSmart View (CD-18781Y) with LineageOS 24 from the browser",
   "license": "Apache-2.0",

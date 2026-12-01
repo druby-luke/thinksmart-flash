@@ -45,7 +45,7 @@ function describeJob(j: Job | null, logLines = 15) {
 
 export function createMcpServer(api: Api, appUrl: () => string | null): McpServer {
   const server = new McpServer(
-    { name: 'thinksmart-flash', version: '0.1.0' },
+    { name: 'thinksmart-flash', version: '0.1.1' },
     {
       instructions:
         'ThinkSmart Flash installs LineageOS 24 on Lenovo ThinkSmart View units. These tools read its image sets, units and update mode, and start builds or release downloads in the running app. ' +
