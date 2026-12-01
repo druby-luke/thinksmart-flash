@@ -4,6 +4,7 @@ import { DEVICE, UPDATE_ORDER } from '../src/core/device-profile.ts';
 import { checkLoader } from '../src/core/loader-checks.ts';
 import { checkGpt, planWrites } from '../src/core/plan.ts';
 import type { LoaderInfo } from '../src/core/types.ts';
+import { parseCrashBuffer } from '../src/flows/boot.ts';
 import { FlashSession } from '../src/flows/session.ts';
 import { PRESETS } from '../src/flows/setup.ts';
 import { SimGateway } from '../src/sim/device.ts';
@@ -36,6 +37,17 @@ async function toFlash(session: FlashSession, tag: string, mode: 'update' | 'cle
 }
 
 describe('pure checks', () => {
+  it('counts Java and native crashes in the crash buffer', () => {
+    const buf = [
+      '--------- beginning of crash',
+      '12-01 10:00:00.000  1234  1234 E AndroidRuntime: FATAL EXCEPTION: main',
+      '12-01 10:00:00.000  1234  1234 E AndroidRuntime: Process: com.android.systemui, PID: 1234',
+      '12-01 10:00:01.000  2222  2222 F DEBUG   : pid: 2222, tid: 2222, name: surfaceflinger  >>> /system/bin/surfaceflinger <<<',
+    ].join('\n');
+    expect(parseCrashBuffer(buf)).toEqual({ count: 2, processes: ['com.android.systemui', '/system/bin/surfaceflinger'] });
+    expect(parseCrashBuffer('')).toEqual({ count: 0, processes: [] });
+  });
+
   it('update plan writes only system, vendor, boot; boot last', () => {
     const plan = planWrites(SAMPLE_SETS[0]!, 'update');
     expect(plan.map((p) => p.partition)).toEqual(UPDATE_ORDER);
@@ -192,6 +204,15 @@ describe('simulated device, end to end', () => {
   });
 });
 
+describe('setup screen starts from the device', () => {
+  it('reads the animation scale, the KS version and the ROM renderer flag, and changes nothing', async () => {
+    const { session } = make('update');
+    await session.startSetupOnly();
+    const ds = session.getSnapshot().deviceSetup;
+    expect(ds).toMatchObject({ anim: '0.5', animRaw: '0.5', ksVersion: '2026.11.30', legacyRendererByRom: true });
+  });
+});
+
 describe('units registry, gate and rollback (P7 part B)', () => {
   const SIM_SERIAL = '0x0c1e4f21';
   const untested34 = { ...SAMPLE_SETS[0]!, tag: 'flash-images-build34', build: 34, verifiedOnTestUnit: false };
@@ -239,6 +260,28 @@ describe('units registry, gate and rollback (P7 part B)', () => {
     session.ackGate('downgrade', true);
     await session.flash();
     expect(session.getSnapshot().error).toBeNull();
+  });
+
+  it('a build that boots but crashes in the first minute is not recorded as a good install', async () => {
+    const { session, host } = make('crashes');
+    await toFlash(session, 'flash-images-build33', 'update');
+    await session.reboot();
+    const snap = session.getSnapshot();
+    expect(snap.error).toBeNull(); // the unit works: setup can still go on
+    expect(snap.tasks.boot.find((t) => t.id === 'stable')).toMatchObject({ status: 'failed' });
+    expect(snap.tasks.boot.find((t) => t.id === 'stable')!.detail).toMatch(/5 crashes: com\.android\.systemui/);
+    expect(host.units[0]!.history.at(-1)).toMatchObject({ tag: 'flash-images-build33', crashes: 5 });
+    expect(host.units[0]!.installed).toBeUndefined();
+  });
+
+  it('a set rejected by the test pipeline is untested, also on the test unit\'s record', async () => {
+    const rejected = { ...SAMPLE_SETS[0]!, tag: 'flash-images-build46', build: 46, verifiedOnTestUnit: false, verdict: { result: 'FAIL' as const, run: '2026-12-01_1013-build46', problems: ['app_crashes 62 (limit 3)'] } };
+    const ran = good('flash-images-build46', 46); // the test unit even booted it
+    const units = [{ serial: '0xaaaaaaaa', name: 'Bench unit', role: 'test' as const, history: [ran] }];
+    const { session } = make('update', { sets: [rejected, ...SAMPLE_SETS], units });
+    await toFlash(session, 'flash-images-build46', 'update');
+    expect(session.gate()).toMatchObject({ untested: true, rejected: ['app_crashes 62 (limit 3)'] });
+    expect(session.getSnapshot().error?.message).toMatch(/test pipeline rejected this build \(app_crashes 62/);
   });
 
   it('the downgrade guard reads the build from the boot partition when the registry is stale', async () => {

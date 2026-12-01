@@ -281,6 +281,10 @@ export class SimGateway implements DeviceGateway {
       this.shizukuRunning = true;
       return ok('info: shizuku_starter exit with 0');
     }
+    if (command === 'logcat -b crash -d') {
+      const n = this.scenario.appCrashes ?? 0;
+      return ok(n ? ['--------- beginning of crash', ...Array.from({ length: n }, (_, i) => `12-01 10:0${i}:00.000  1234  1234 E AndroidRuntime: FATAL EXCEPTION: main\n12-01 10:0${i}:00.000  1234  1234 E AndroidRuntime: Process: com.android.systemui, PID: 1234`)].join('\n') : '');
+    }
     if (command === 'pidof shizuku_server') return this.shizukuRunning ? ok('4711') : fail('');
     if (command === KS_IS_DEVICE_OWNER) return this.deviceOwner === KIOSK_SATELLITE.pkg ? ok('') : fail('');
     if (command === 'dumpsys notification') {

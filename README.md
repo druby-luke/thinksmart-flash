@@ -94,6 +94,29 @@ lk2nd fastboot, LineageOS ADB). Folders for image sets, backups, the loader and 
 Build locally: `pnpm app` (run), `pnpm dist:linux` (AppImage; deb/rpm need `fpm`'s Ruby, which wants
 `libxcrypt-compat` and `rpm-build`), `pnpm dist:win` (needs Wine on Linux; CI uses a Windows runner).
 
+## MCP server (for Claude and other assistants)
+
+`mcp/server.ts` is a [Model Context Protocol](https://modelcontextprotocol.io) server (stdio). An assistant can then answer "which build is newest and did it pass the tests?", "what runs on each unit?", or start and follow a build, by talking to the running app (desktop app on `127.0.0.1:47878`, or browser mode on `:8787`; override with `THINKSMART_FLASH_URL`).
+
+| Tool | What |
+|---|---|
+| `status` | Overview: newest tested set, update mode, running job, units |
+| `list_image_sets` | Sets with kind, commit, test-unit result and test-pipeline verdict (experiments optional) |
+| `list_units` | Units registry: role, installed build, recent history (boot time, first-minute crashes) |
+| `update_status` | Newest commit of the build branch (`auto` = highest `bNN`) vs. the local sets; newest release |
+| `start_build`, `build_job`, `cancel_build` | Build an update set on the build PC and follow it |
+| `download_release` | Fetch the newest image-set release (checked against SHA256SUMS) |
+| `get_settings` | Folders and update-mode settings |
+
+It can't flash, back up or touch a device: USB stays in the app window, behind the person's clicks and confirmations.
+
+```bash
+pnpm mcp                                                     # run it (the app must be running)
+claude mcp add thinksmart-flash -- pnpm --dir /path/to/thinksmart-flash --silent mcp   # Claude Code
+```
+
+This repository also has a `.mcp.json`, so Claude Code opened here offers the server.
+
 ## Supported devices
 
 | Device | Status |
@@ -193,7 +216,7 @@ Settings are in `flashtool.config.json`; override any of them in `flashtool.conf
 | `loaderPath` | `~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn` | The Firehose programmer (never bundled; the page can also take the stock zip) |
 | `apkDir` | `~/ThinkSmartView` | Downloaded Kiosk Satellite / Shizuku APKs (`ks/<ver>`, `shizuku/<ver>`), shared with the skill |
 | `sessionLog` | off | A Markdown file that gets one line per real run (e.g. the project's `SESSION-LOG.md`) |
-| `updateRepo`, `updateBranch` | `druby-luke/tsv-lineage`, `tsv-dev` | Update mode: the device tree whose newest commit is offered |
+| `updateRepo`, `updateBranch` | `druby-luke/tsv-lineage`, `auto` | Update mode: the device tree, and the branch whose newest commit is offered (`auto` = the highest `bNN` branch) |
 | `buildTools` | the project's `tools/` | Update mode: folder with `remote.sh` + `local.env` (build PC over SSH); empty = no building |
 | `releaseRepo` | `druby-luke/thinksmart-view-lineageos24` | Update mode without a build PC: image sets as GitHub releases (`scripts/publish-release.sh`) |
 
@@ -216,6 +239,7 @@ Simulated backups go to `.sim/backups` and simulated reports to `.sim/reports`, 
 | `src/ui/` | React screens, built from the D0 mockups |
 | `server/` | Companion server: app + `/api` (image sets, backups incl. the skill's legacy layout, loader, APKs, settings); `cli.ts` for browser mode |
 | `electron/` | The desktop app: runs the same server in-process, answers the USB chooser for the pinned IDs only |
+| `mcp/` | MCP server: image sets, units, update mode and builds for assistants (no device access) |
 | `build/` | App icon, udev rule, rpm/deb install scripts (electron-builder config: `electron-builder.yml`) |
 
 The Firehose programmer is never bundled: it's read from `~/ThinkSmartView/image/` (see PLAN.md §10).

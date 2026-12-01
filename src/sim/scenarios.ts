@@ -19,6 +19,8 @@ export interface SimScenario {
   readbackMismatch?: WritablePartition;
   disconnectDuring?: { partition: WritablePartition; at: number };
   bootTimeout?: boolean;
+  /** App crashes in the crash buffer after boot (a build that boots but keeps crashing). */
+  appCrashes?: number;
   /** Permissions this KS build does not request (pm grant fails, shown as skipped). */
   notRequested?: string[];
 }
@@ -37,6 +39,7 @@ export const SCENARIOS: SimScenario[] = [
   { id: 'image-corrupt', label: 'Corrupt download', description: 'system.img does not match SHA256SUMS.', start: 'adb', installed: b32, kioskSatelliteInstalled: true, imageCorrupt: 'system.img' },
   { id: 'readback-mismatch', label: 'Readback mismatch', description: 'vendor reads back differently.', start: 'adb', installed: b32, kioskSatelliteInstalled: true, readbackMismatch: 'vendor' },
   { id: 'disconnect', label: 'Unplugged while writing', description: 'USB drops at 61 % of vendor.', start: 'adb', installed: b32, kioskSatelliteInstalled: true, disconnectDuring: { partition: 'vendor', at: 0.61 } },
+  { id: 'crashes', label: 'Boots, apps crash', description: 'Written, verified and booted, but SystemUI keeps crashing in the first minute (like b46).', start: 'adb', installed: b32, kioskSatelliteInstalled: true, appCrashes: 5 },
   { id: 'boot-timeout', label: 'No boot', description: 'Written and verified, but Android never finishes booting.', start: 'adb', installed: b32, kioskSatelliteInstalled: true, bootTimeout: true },
 ];
 

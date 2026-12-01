@@ -9,18 +9,42 @@ export interface BootResult {
   adb: AdbSession;
   android: AndroidInfo;
   bootSeconds: number;
+  /** App and native crashes in the first minute after boot (logcat crash buffer); null = not checked. */
+  crashes: { count: number; processes: string[] } | null;
+}
+
+/** The test pipeline (build-test.sh) fails a build at more than 3 app crashes; the tool is stricter: any crash. */
+export const STABILITY_WAIT_MS = 60_000;
+
+/** Counts Java (FATAL EXCEPTION) and native (>>> name <<<) crashes in `logcat -b crash -d` output. */
+export function parseCrashBuffer(text: string): { count: number; processes: string[] } {
+  const processes: string[] = [];
+  let count = 0;
+  const lines = text.split('\n');
+  for (const [i, line] of lines.entries()) {
+    if (/FATAL EXCEPTION/.test(line)) {
+      count++;
+      const p = lines.slice(i + 1, i + 4).map((l) => l.match(/Process: ([^,\s]+)/)?.[1]).find(Boolean);
+      if (p) processes.push(p);
+    } else {
+      const n = line.match(/>>> (\S+) <<</);
+      if (n) { count++; processes.push(n[1]!); }
+    }
+  }
+  return { count, processes: [...new Set(processes)] };
 }
 
 const UPDATE_BOOT_TIMEOUT = 6 * 60_000; // build-test.sh
 const CLEAN_BOOT_TIMEOUT = 20 * 60_000; // first boot + the person enabling USB debugging
 
 /** Reset → wait for ADB → sys.boot_completed → build check → (update) what the update must have kept. */
-export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: InstallMode, expectedCommit: string | null): Promise<BootResult> {
+export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: InstallMode, expectedCommit: string | null, readBack: string | null = null): Promise<BootResult> {
   const t = {
     reset: new TaskTracker(ctx, 'boot', 'reset', 'Reset', 'Firehose power reset'),
     usb: new TaskTracker(ctx, 'boot', 'usb', mode === 'clean' ? 'USB debugging allowed' : 'USB reconnect', mode === 'clean' ? 'Waiting for you on the device' : 'ADB device'),
     booted: new TaskTracker(ctx, 'boot', 'booted', 'Android booted', 'sys.boot_completed'),
-    build: new TaskTracker(ctx, 'boot', 'build', 'Build check', 'ro.tsv.device_commit'),
+    build: new TaskTracker(ctx, 'boot', 'build', 'Build check', readBack ? 'readback hashes' : 'ro.tsv.device_commit'),
+    stable: new TaskTracker(ctx, 'boot', 'stable', 'First minute', 'no app or native crashes'),
   };
   const kept = mode === 'update'
     ? {
@@ -63,7 +87,11 @@ export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: Inst
   if (expectedCommit && android.deviceCommit && android.deviceCommit !== expectedCommit) {
     t.build.fail(`Running ${android.deviceCommit}, expected ${expectedCommit}`);
   } else {
-    t.build.done(android.deviceCommit ? `ro.tsv.device_commit = ${android.deviceCommit}` : `Build ${android.lineageVersion} · no ro.tsv.device_commit in this build; the readback verified the images`);
+    // Builds don't set ro.tsv.device_commit; the readback is the proof of what's on the unit: every written
+    // partition, boot included, read back with the set's hashes before this reboot.
+    t.build.done(android.deviceCommit ? `ro.tsv.device_commit = ${android.deviceCommit}`
+      : readBack ? `${readBack.replace(/^flash-images-/, '')} · every written partition read back with the set’s hashes`
+      : `Build ${android.lineageVersion}`);
   }
 
   if (kept) {
@@ -94,7 +122,27 @@ export async function bootAndCheck(ctx: FlowContext, edl: EdlSession, mode: Inst
     }, (d) => d);
   }
 
-  return { adb, android, bootSeconds };
+  // Like the test pipeline: let the system settle, then look at the crash buffer. A build that boots but keeps
+  // crashing (b46: 62 app crashes, a SystemUI loop) must not count as a good install.
+  let crashes: BootResult['crashes'] = null;
+  await t.stable.run(async () => {
+    const left = STABILITY_WAIT_MS - (ctx.clock.now() - start - bootSeconds * 1000);
+    if (left > 0) {
+      t.stable.start(`Watching for ${Math.ceil(left / 1000)} s…`);
+      await ctx.clock.sleep(left, ctx.signal);
+    }
+    const r = await adb.shell('logcat -b crash -d');
+    crashes = parseCrashBuffer(r.stdout);
+    log(ctx, `crash buffer after the first minute: ${crashes.count} crash${crashes.count === 1 ? '' : 'es'}${crashes.processes.length ? ` (${crashes.processes.slice(0, 5).join(', ')})` : ''}`);
+    if (crashes.count > 0) throw new Error(`${crashes.count} crash${crashes.count === 1 ? '' : 'es'}: ${crashes.processes.slice(0, 4).join(', ') || 'see logcat -b crash'}`);
+    return 'no crashes';
+  }, (d) => d).catch((e) => {
+    if (ctx.signal?.aborted) throw e;
+    // Not fatal for the wizard (the unit works and can be set up), but the install isn't recorded as good.
+    t.stable.fail(e instanceof Error ? e.message : String(e));
+  });
+
+  return { adb, android, bootSeconds, crashes };
 }
 
 function bootTimeout(cause: unknown, seconds: number): FlashError {

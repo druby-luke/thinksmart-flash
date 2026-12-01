@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "thinksmart-flash": {
+      "command": "pnpm",
+      "args": ["--silent", "mcp"]
+    }
+  }
+}

@@ -3,7 +3,7 @@
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { Installed, Unit } from '../src/core/units.ts';
+import { isGoodInstall, type Installed, type Unit } from '../src/core/units.ts';
 
 interface File { version: 1; units: Unit[] }
 
@@ -60,7 +60,7 @@ export function recordInstall(path: string, serial: string, run: Installed & { a
     const { adbSerial, ...installed } = run;
     if (adbSerial) u.adbSerial = adbSerial;
     u.history = [...u.history, installed].slice(-50);
-    if (installed.verified && installed.bootSeconds !== null) u.installed = installed;
+    if (isGoodInstall(installed)) u.installed = installed;
     await save(path, f);
     return u;
   });

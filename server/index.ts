@@ -63,7 +63,7 @@ async function loadConfig(): Promise<Config> {
     ...c, port: OPTS.port ?? c.port ?? 8787,
     flashDir: expand(c.flashDir), backupsDir: expand(c.backupsDir), simBackupsDir: join(OPTS.simDir, 'backups'),
     loaderPath: expand(c.loaderPath), apkDir: expand(c.apkDir ?? '~/ThinkSmartView'), sessionLog: c.sessionLog ? expand(c.sessionLog) : null,
-    updateRepo: c.updateRepo ?? 'druby-luke/tsv-lineage', updateBranch: c.updateBranch ?? 'tsv-dev', buildTools: c.buildTools ? expand(c.buildTools) : null, releaseRepo: c.releaseRepo ?? null,
+    updateRepo: c.updateRepo ?? 'druby-luke/tsv-lineage', updateBranch: c.updateBranch ?? 'auto', buildTools: c.buildTools ? expand(c.buildTools) : null, releaseRepo: c.releaseRepo ?? null,
   };
 }
 

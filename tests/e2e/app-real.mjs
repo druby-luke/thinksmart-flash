@@ -190,6 +190,8 @@ function removeKey() {
     adb('shell', `grep -vF '${k}' /data/misc/adb/adb_keys > /data/local/tmp/k; cat /data/local/tmp/k > /data/misc/adb/adb_keys; rm /data/local/tmp/k`);
     const still = adb('shell', `grep -cF '${k}' /data/misc/adb/adb_keys || true`).trim();
     log(still === '0' ? 'page key removed from the unit' : 'STILL THERE: remove "ThinkSmart Flash@127.0.0.1" from /data/misc/adb/adb_keys');
+    // `adb root` restarted adbd, which takes shizuku_server down with it: start it again, as the wizard did.
+    log(adb('shell', 'p=$(pm path moe.shizuku.privileged.api); p=${p#package:}; [ -n "$p" ] && "${p%base.apk}lib/arm64/libshizuku.so" >/dev/null 2>&1; sleep 2; pidof shizuku_server >/dev/null && echo shizuku-running || echo shizuku-not-running').trim());
   } catch (e) {
     log(`key cleanup failed: ${e.message}`);
   }

@@ -15,5 +15,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node", "vite/client", "w3c-web-usb"]
   },
-  "include": ["src", "server", "tests", "tools", "vite.config.ts"]
+  "include": ["mcp", "src", "server", "tests", "tools", "vite.config.ts"]
 }

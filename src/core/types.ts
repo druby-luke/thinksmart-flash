@@ -17,9 +17,21 @@ export interface ImageSet {
   kind: 'clean' | 'update';
   commit: { sha: string; subject: string } | null;
   files: ImageFile[];
-  /** flash-summary.txt ended with VERIFY OK on the test unit. */
+  /** flash-summary.txt ended with VERIFY OK on the test unit, and the test pipeline didn't reject the build. */
   verifiedOnTestUnit: boolean;
+  /** The newest test-pipeline verdict for this set (tests/reports/<run>-<tag>/verdict.md), if there is one. */
+  verdict?: Verdict | null;
+  /** Not a plain buildNN / buildNN-clean set (an A/B or experiment variant). Never the default choice. */
+  experiment?: boolean;
   modified: string;
+}
+
+export interface Verdict {
+  result: 'PASS' | 'WARN' | 'FAIL';
+  /** Report folder name, e.g. 2026-12-01_1013-build46. */
+  run: string;
+  /** The FAIL rows (for a FAIL verdict) or WARN rows, e.g. "app_crashes 62 (limit 3)". */
+  problems: string[];
 }
 
 export interface SaharaInfo {

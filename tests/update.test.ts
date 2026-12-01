@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { currentJob, startBuild, startDownload, tagFor, type Job } from '../server/update.ts';
+import { currentJob, newestBuildBranch, startBuild, startDownload, tagFor, type Job } from '../server/update.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'tsf-update-'));
 const tools = join(dir, 'tools');
@@ -24,6 +24,9 @@ case "$*" in
   *"git rev-parse HEAD"*) echo "HEAD=${HEAD}"; ${o.dirty ? 'echo "DIRTY  M BoardConfig.mk"' : 'true'};;
   *"git fetch"*) echo ${o.ff === false ? 'NOTFF' : 'FF'};;
   *"git diff --name-only"*) printf '%s\\n' ${o.diff ?? 'device.mk'};;
+  *"checkout -q -B"*) echo "a1b2c3d b38: audio fix";;
+  *apply-patches*) echo "patches applied";;
+  *"m -j8"*) echo "build stopped (test)"; exit 7;;
   *) echo "unexpected: $*" >&2; exit 9;;
 esac
 `);
@@ -31,8 +34,8 @@ esac
   writeFileSync(calls, '');
 }
 
-async function runTo(): Promise<Job> {
-  await startBuild({ repo: 'druby-luke/tsv-lineage', branch: 'tsv-dev', buildTools: tools, flashDir: flash }, SHA);
+async function runTo(branch = 'b38'): Promise<Job> {
+  await startBuild({ repo: 'druby-luke/tsv-lineage', branch, buildTools: tools, flashDir: flash }, SHA);
   for (let i = 0; i < 200 && currentJob()?.state === 'running'; i++) await new Promise((r) => setTimeout(r, 25));
   return currentJob()!;
 }
@@ -58,6 +61,27 @@ describe('update mode', () => {
     const c = { sha: SHA, short: 'a1b2c3d', subject: '', date: '', url: '' };
     expect(tagFor({ ...c, subject: 'b38: audio fix' })).toBe('build38');
     expect(tagFor({ ...c, subject: 'README: typo' })).toBe('gh-a1b2c3d');
+    // A build branch names the set, whatever the newest commit's subject is (b48's head is a revert).
+    expect(tagFor({ ...c, subject: 'Revert "b42: …"' }, 'b48')).toBe('build48');
+    expect(tagFor({ ...c, subject: 'b38: audio fix' }, 'tsv-dev')).toBe('build38');
+  });
+
+  it('"auto" follows the highest bNN branch', () => {
+    expect(newestBuildBranch(['tsv-dev', 'b9', 'b48', 'b40', 'b48-test', 'main'])).toBe('b48');
+    expect(newestBuildBranch(['tsv-dev', 'main'])).toBeNull();
+  });
+
+  it('switches the tree like host-build.sh: reset patched projects and kernel, check out the branch, patches from scratch', async () => {
+    fakeHost({});
+    const j = await runTo('b38');
+    expect(j.error).toMatch(/m -j8|failed/); // the fake build stops at the compile
+    const log = readFileSync(calls, 'utf8');
+    const sw = log.split('\n').find((l) => l.includes('checkout -q -B'))!;
+    expect(sw).toMatch(/reset -q --hard/);
+    expect(sw).toMatch(/kernel\/mainline\/msm8953-mainline reset -q --hard/);
+    expect(sw).toMatch(/checkout -q -B b38 a1b2c3d/);
+    expect(log.indexOf('checkout -q -B')).toBeLessThan(log.indexOf('apply-patches'));
+    expect(j.stages.find((s) => s.id === 'sync')!.status).toBe('done');
   });
 
   it('refuses while another build runs', async () => {
@@ -75,10 +99,10 @@ describe('update mode', () => {
     expect(changedTree()).toBe(false);
   });
 
-  it('refuses when the build tree has commits GitHub does not (no checkout)', async () => {
+  it('refuses when a local branch of that name has commits GitHub does not (no checkout)', async () => {
     fakeHost({ ff: false });
     const j = await runTo();
-    expect(j.error).toMatch(/has commits that a1b2c3d doesn't/);
+    expect(j.error).toMatch(/local branch b38 with commits that a1b2c3d doesn't/);
     expect(j.stages.find((s) => s.id === 'fetch')!.status).toBe('failed');
     expect(changedTree()).toBe(false);
   });

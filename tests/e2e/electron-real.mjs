@@ -72,6 +72,8 @@ async function click(label) {
 }
 
 let keyLine = null;
+/** Starts shizuku_server the way the wizard does (no single quotes: it goes inside sh -c '...'). */
+const SHIZUKU_START = 'p=$(pm path moe.shizuku.privileged.api); p=${p#package:}; [ -n "$p" ] && "${p%base.apk}lib/arm64/libshizuku.so" >/dev/null 2>&1; sleep 2; pidof shizuku_server >/dev/null && echo shizuku-running || echo shizuku-not-running';
 async function run() {
   const ses = session.defaultSession;
   // The chooser: pick the (single) ThinkSmart that matches the page's filter.
@@ -153,6 +155,8 @@ function removeKey() {
     `timeout 300 adb -s ${serial} wait-for-device && adb -s ${serial} root && sleep 3 && timeout 60 adb -s ${serial} wait-for-device`,
     `adb -s ${serial} shell "grep -vF '${k}' /data/misc/adb/adb_keys > /data/local/tmp/k && cat /data/local/tmp/k > /data/misc/adb/adb_keys && rm /data/local/tmp/k"`,
     `if adb -s ${serial} shell "grep -qF '${k}' /data/misc/adb/adb_keys"; then echo "STILL THERE: remove 'ThinkSmart Flash@localhost' from /data/misc/adb/adb_keys" > '${result}'; else echo "page key removed" > '${result}'; fi`,
+    // `adb root` restarted adbd, which takes shizuku_server down with it: start it again, as the wizard did.
+    `adb -s ${serial} shell '${SHIZUKU_START}' >> '${result}'`,
   ].join('\n');
   spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
   log(`key cleanup runs after exit; result in ${result}`);

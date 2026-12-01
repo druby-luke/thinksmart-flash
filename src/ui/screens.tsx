@@ -33,12 +33,22 @@ export function Home({ s, session }: P) {
       <section aria-labelledby="latest" className="card stack" style={{ gap: 18 }}>
         <div className="row">
           <h2 id="latest">Newest build</h2>
-          {set?.verifiedOnTestUnit && <span className="badge badge-ok">Flashed and verified on the test unit</span>}
+          {set?.verdict?.result === 'FAIL'
+            ? <span className="badge badge-bad" title={set.verdict.problems.join(' · ')}>Rejected by the test pipeline</span>
+            : set?.verifiedOnTestUnit && <span className="badge badge-ok">Flashed and verified on the test unit{set.verdict?.result === 'WARN' ? ' · pipeline: WARN' : ''}</span>}
           <div className="grow" />
           <label className="small row" style={{ gap: 8 }}>
             <span className="muted">Image set</span>
             <select className="text-input" value={s.selectedTag ?? ''} onChange={(e) => session.selectSet(e.target.value)}>
-              {s.sets.map((x) => <option key={x.tag} value={x.tag}>{x.tag.replace('flash-images-', '')} · {x.kind}{x.commit ? ` · ${x.commit.sha}` : ''}</option>)}
+              {(() => {
+                const label = (x: (typeof s.sets)[number]) => `${x.tag.replace('flash-images-', '')} · ${x.kind}${x.commit ? ` · ${x.commit.sha}` : ''}${x.verdict?.result === 'FAIL' ? ' · rejected' : ''}`;
+                const plain = s.sets.filter((x) => !x.experiment);
+                const exp = s.sets.filter((x) => x.experiment);
+                return <>
+                  {plain.map((x) => <option key={x.tag} value={x.tag}>{label(x)}</option>)}
+                  {exp.length > 0 && <optgroup label="Experiments and variants">{exp.map((x) => <option key={x.tag} value={x.tag}>{label(x)}</option>)}</optgroup>}
+                </>;
+              })()}
             </select>
           </label>
         </div>
@@ -72,6 +82,9 @@ export function Home({ s, session }: P) {
               </div>
             </div>
             {set.commit && <p><span className="mono small" style={{ color: 'var(--accent)' }}>{set.commit.sha}</span> {set.commit.subject}</p>}
+            {set.verdict?.result === 'FAIL' && (
+              <p className="small status-bad">Test run {set.verdict.run} failed{set.verdict.problems.length ? `: ${set.verdict.problems.join(' · ')}` : ''}. Other units only get it after a typed confirmation.</p>
+            )}
             <div className="row">
               <button type="button" className="btn btn-primary" onClick={() => void session.start('update')} disabled={!set}>Update a ThinkSmart to {buildName(set)}</button>
               <span className="small muted">Keeps all data · about 5 minutes including readback and boot</span>
@@ -275,8 +288,10 @@ export function Flash({ s, session }: P) {
       )}
       {!started && gate?.untested && (
         <GateConfirm word="UNTESTED" ok={s.gateAck.untested} onChange={(v) => session.ackGate('untested', v)}
-          title={`${buildName(set)} hasn’t run on the test unit yet`}
-          body={<>{s.unit ? <><strong>{s.unit.name}</strong> isn’t the test unit. </> : 'This unit isn’t in the units registry yet. '}New builds go to the test unit first; this one has no VERIFY OK + boot there. Flash the test unit first, or confirm to use this unit as the test.</>} />
+          title={gate.rejected ? `${buildName(set)} was rejected by the test pipeline` : `${buildName(set)} hasn’t run on the test unit yet`}
+          body={gate.rejected
+            ? <>It flashed and read back fine on the test unit, but the test run failed{gate.rejected.length ? <>: <strong>{gate.rejected.join(', ')}</strong></> : ''} ({set?.verdict?.run}). Pick another build, or confirm if you need exactly this one.</>
+            : <>{s.unit ? <><strong>{s.unit.name}</strong> isn’t the test unit. </> : 'This unit isn’t in the units registry yet. '}New builds go to the test unit first; this one has no VERIFY OK + boot there. Flash the test unit first, or confirm to use this unit as the test.</>} />
       )}
       {!started && gate?.downgrade && (
         <GateConfirm word="DOWNGRADE" ok={s.gateAck.downgrade} onChange={(v) => session.ackGate('downgrade', v)}
@@ -380,7 +395,13 @@ const OPTIONS: { key: OptKey; title: string; desc: string; warn?: string }[] = [
 
 export function Setup({ s, session }: P) {
   const [preset, setPreset] = useState<'kiosk' | 'minimal' | 'custom'>('kiosk');
-  const [opts, setOpts] = useState<SetupOptions>({ ...PRESETS.kiosk, owner: false, lock: false, anim: '0.5' });
+  // Animations start from what the unit has (someone may have chosen it); not set yet → Off, the kiosk recommendation.
+  const [opts, setOpts] = useState<SetupOptions>({ ...PRESETS.kiosk, owner: false, lock: false, anim: '0' });
+  const [animTouched, setAnimTouched] = useState(false);
+  const ds = s.deviceSetup;
+  useEffect(() => {
+    if (ds && !animTouched) setOpts((o) => ({ ...o, anim: ds.anim ?? '0' }));
+  }, [ds]);
   const running = s.busy && s.screen === 'setup';
   const done = s.steps.setup === 'done' && !!s.setupResults;
   const connected = !!s.androidAfter;
@@ -414,6 +435,12 @@ export function Setup({ s, session }: P) {
               <span className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span style={{ fontWeight: 600 }}>{o.title}</span>
                 <span className="small muted">{t?.status === 'done' || t?.status === 'skipped' || t?.status === 'failed' ? t.detail : o.desc}</span>
+                {o.key === 'ks' && ds && (
+                  <span className="small muted">
+                    {!t && (ds.ksVersion ? `Installed now: ${ds.ksVersion}.` : 'Not installed yet.')}
+                    {ds.legacyRendererByRom ? ' Legacy renderer: on, set by the ROM (smoother on this GPU); nothing to change in the app.' : ' This build doesn’t set the legacy renderer: turn it on in Kiosk Satellite (Settings → Device) for smoother menus.'}
+                  </span>
+                )}
                 {o.warn && opts[o.key] && <span className="small" style={{ color: 'var(--warn)', background: 'var(--warnSoft)', borderRadius: 8, padding: '6px 10px', marginTop: 4 }}>{o.warn}</span>}
               </span>
               {t && <TaskIcon status={t.status} />}
@@ -423,11 +450,11 @@ export function Setup({ s, session }: P) {
         <div className="row" style={{ padding: '14px 0', gap: 14 }}>
           <span style={{ flex: '1 1 260px', display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontWeight: 600 }}>Animations</span>
-            <span className="small muted">Window, transition and animator scale. The build default is 0.5×.</span>
+            <span className="small muted">Window, transition and animator scale. {ds ? (ds.anim !== null ? `Now ${ds.anim === '0' ? 'off' : `${ds.anim}×`} on the device.` : ds.animRaw && ds.animRaw !== 'null' ? `Now ${ds.animRaw}× on the device.` : 'Not set on the device (build default 0.5×); Off suits a kiosk.') : 'The build default is 0.5×.'}</span>
           </span>
           <div className="segs" role="group" aria-label="Animation scale">
             {([['0', 'Off'], ['0.5', '0.5×'], ['1', '1×']] as [AnimationScale, string][]).map(([v, l]) => (
-              <button key={v} type="button" className="seg" aria-pressed={opts.anim === v} disabled={running || done} onClick={() => setOpts((x) => ({ ...x, anim: v }))}>{l}</button>
+              <button key={v} type="button" className="seg" aria-pressed={opts.anim === v} disabled={running || done} onClick={() => { setAnimTouched(true); setOpts((x) => ({ ...x, anim: v })); }}>{l}</button>
             ))}
           </div>
           {statusOf('anim') && <TaskIcon status={statusOf('anim')!.status} />}
@@ -484,7 +511,7 @@ const SETTING_FIELDS: { key: SettingKey; label: string; hint: string; optional?:
   { key: 'apkDir', label: 'Downloads folder', hint: 'Kiosk Satellite and Shizuku APKs, checked against their published hashes.' },
   { key: 'sessionLog', label: 'Session log (optional)', hint: 'A Markdown file that gets one line per real run.', optional: true },
   { key: 'updateRepo', label: 'Update mode: GitHub repo', hint: 'The device tree, e.g. druby-luke/tsv-lineage.' },
-  { key: 'updateBranch', label: 'Update mode: branch', hint: 'The branch whose newest commit the start screen offers, e.g. tsv-dev.' },
+  { key: 'updateBranch', label: 'Update mode: branch', hint: 'auto = the newest build branch (b40, b41, …); or a fixed branch such as tsv-dev.' },
   { key: 'releaseRepo', label: 'Update mode: release repo (optional)', hint: 'GitHub repo whose releases are image sets (made with scripts/publish-release.sh). For PCs without a build PC.', optional: true },
   { key: 'buildTools', label: 'Update mode: build tools (optional)', hint: 'The project’s tools/ folder with remote.sh and local.env (build PC over SSH). Empty = building is off.', optional: true },
 ];

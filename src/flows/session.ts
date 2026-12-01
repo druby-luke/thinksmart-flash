@@ -17,7 +17,7 @@ import { log, type Attention, type DeviceTone, type FlowContext, type FlowEvent,
 import { detect, type DetectOptions } from './detect.ts';
 import { checkImages, writePlan } from './flash.ts';
 import { identifyInstalled, type OnDevice } from './installed.ts';
-import { applySetup, type SetupItemResult, type SetupOptions } from './setup.ts';
+import { applySetup, readDeviceSetup, type DeviceSetup, type SetupItemResult, type SetupOptions } from './setup.ts';
 import { verifyPlan, type VerifyRow } from './verify.ts';
 
 export type Screen = 'home' | StepId | 'done' | 'settings';
@@ -62,6 +62,8 @@ export interface SessionState {
   unit: Unit | null;
   /** The build on the unit, from its boot partition (null = not checked or no local set matches). */
   onDevice: OnDevice | null;
+  /** The unit's current animation scale, KS version and ROM renderer flag, read when the setup screen opens. */
+  deviceSetup: DeviceSetup | null;
   /** Typed confirmations for the gate (PLAN.md §11): an untested build on a normal unit, a downgrade. */
   gateAck: { untested: boolean; downgrade: boolean };
   /** The Firehose programmer that will be used (configured path or a picked file). */
@@ -85,7 +87,7 @@ export function initialState(): SessionState {
   return {
     screen: 'home', mode: 'update', path: 'flash', sets: [], setsError: null, selectedTag: null,
     device: { label: 'No device connected', tone: 'none' }, tasks: emptyTasks(), steps: pendingSteps(),
-    attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null, onDevice: null,
+    attention: null, writing: false, busy: false, logs: [], error: null, sahara: null, androidBefore: null, onDevice: null, deviceSetup: null,
     androidAfter: null, backup: null, plan: null, verifyRows: null, bootSeconds: null, setupResults: null, reportPath: null,
     usbPermissionNeeded: null, loader: null, loaderError: null,
     units: [], unit: null, gateAck: { untested: false, downgrade: false },
@@ -175,7 +177,7 @@ export class FlashSession {
     this.deps.host.getLoader().then((loader) => this.set({ loader }), () => this.set({ loader: null }));
     try {
       const sets = await this.deps.host.listSets();
-      const latest = sets.find((s) => s.verifiedOnTestUnit) ?? sets[0] ?? null;
+      const latest = sets.find((s) => s.verifiedOnTestUnit && !s.experiment) ?? sets.find((s) => !s.experiment) ?? sets[0] ?? null;
       this.set({ sets, setsError: null, selectedTag: this.state.selectedTag ?? latest?.tag ?? null });
     } catch (e) {
       this.set({ setsError: e instanceof Error ? e.message : String(e) });
@@ -242,6 +244,7 @@ export class FlashSession {
       this.adb = s;
       const info = await s.info();
       this.set({ androidAfter: info, busy: false, device: { label: `ADB · ${info.serial} · ${info.deviceCommit ?? 'LineageOS 24'}`, tone: 'ok' } });
+      await this.loadDeviceSetup();
     } catch (e) {
       const f = asFlashError(e);
       this.set({ busy: false, error: { code: f.code, message: f.message, safety: f.safety, details: f.details, step: 'setup' } });
@@ -301,7 +304,7 @@ export class FlashSession {
       if (!this.state.backup) throw new FlashError('backup-required', 'Flashing stays locked until this unit has a verified backup.', 'untouched');
       const g = this.gate();
       if ((g?.untested && !this.state.gateAck.untested) || (g?.downgrade && !this.state.gateAck.downgrade)) {
-        throw new FlashError('gate', g.downgrade ? `This unit runs ${buildLabel(g.downgrade.from)}, newer than ${buildLabel(g.downgrade.to)}.` : 'This build hasn’t run on the test unit yet.', 'untouched');
+        throw new FlashError('gate', g.downgrade ? `This unit runs ${buildLabel(g.downgrade.from)}, newer than ${buildLabel(g.downgrade.to)}.` : g.rejected ? `The test pipeline rejected this build (${g.rejected.join(', ') || 'FAIL'}).` : 'This build hasn’t run on the test unit yet.', 'untouched');
       }
       const plan = planWrites(set, this.state.mode);
       this.set({ plan });
@@ -343,7 +346,8 @@ export class FlashSession {
       if (!this.edl) throw new Error('Not connected in EDL');
       let r;
       try {
-        r = await bootAndCheck(ctx, this.edl, this.state.mode, this.selectedSet()?.commit?.sha ?? null);
+        const readBack = this.state.verifyRows?.length && this.state.verifyRows.every((v) => v.ok) ? this.selectedSet()?.tag ?? null : null;
+        r = await bootAndCheck(ctx, this.edl, this.state.mode, this.selectedSet()?.commit?.sha ?? null, readBack);
       } catch (e) {
         if (e instanceof FlashError && e.code === 'boot-timeout') await this.recordInstall(null);
         throw e;
@@ -351,12 +355,23 @@ export class FlashSession {
       this.edl = null;
       this.adb = r.adb;
       this.set({ androidAfter: r.android, bootSeconds: r.bootSeconds });
-      await this.recordInstall(r.bootSeconds, r.android.serial);
+      await this.recordInstall(r.bootSeconds, r.android.serial, r.crashes?.count ?? null);
     });
   }
 
+  /** Reads what the setup screen starts from; failures only cost the hints. */
+  private async loadDeviceSetup() {
+    if (!this.adb) return;
+    try {
+      this.set({ deviceSetup: await readDeviceSetup(this.adb) });
+    } catch (e) {
+      this.log(`reading the current setup: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
   toSetup() {
-    this.set((s) => ({ screen: 'setup', error: null, steps: { ...s.steps, setup: 'active' } }));
+    this.set((s) => ({ screen: 'setup', error: null, deviceSetup: null, steps: { ...s.steps, setup: 'active' } }));
+    void this.loadDeviceSetup();
   }
 
   applySetup(opts: SetupOptions) {
@@ -470,14 +485,14 @@ export class FlashSession {
   }
 
   /** After a boot (or a boot that never came): the unit's history in units.json. */
-  private async recordInstall(bootSeconds: number | null, adbSerial?: string) {
+  private async recordInstall(bootSeconds: number | null, adbSerial?: string, crashes: number | null = null) {
     const serial = this.state.sahara?.serial;
     const set = this.selectedSet();
     if (!serial || !set || !this.deps.host.recordInstall) return;
     const verified = !!this.state.verifyRows?.length && this.state.verifyRows.every((v) => v.ok);
     try {
       await this.deps.host.recordInstall(serial, {
-        tag: set.tag, build: set.build, commit: set.commit?.sha ?? null, at: new Date().toISOString(), verified, bootSeconds, adbSerial,
+        tag: set.tag, build: set.build, commit: set.commit?.sha ?? null, at: new Date().toISOString(), verified, bootSeconds, crashes, adbSerial,
       });
       await this.loadUnits();
     } catch (e) {

@@ -3,9 +3,9 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describeLoader } from '../src/core/loader-file.ts';
-import type { ImageFile, ImageSet, LoaderInfo } from '../src/core/types.ts';
+import type { ImageFile, ImageSet, LoaderInfo, Verdict } from '../src/core/types.ts';
 import type { BackupSummary } from '../src/host/host.ts';
 
 async function exists(p: string) {
@@ -25,14 +25,44 @@ async function text(p: string): Promise<string | null> {
   }
 }
 
+/**
+ * The research project's test pipeline (build-test.sh) writes tests/reports/<YYYY-MM-DD_HHMM>-<tag>/verdict.md
+ * next to flash/. The newest run per tag counts: a FAIL there means the build was rejected even when the flash
+ * itself read back fine (b46: VERIFY OK, then 62 app crashes).
+ */
+export async function readVerdicts(reportsDir: string): Promise<Map<string, Verdict>> {
+  const out = new Map<string, Verdict>();
+  const names = (await readdir(reportsDir).catch(() => [] as string[])).sort();
+  for (const run of names) {
+    const m = run.match(/^\d{4}-\d{2}-\d{2}_\d{4}-(.+)$/);
+    if (!m) continue;
+    const md = await text(join(reportsDir, run, 'verdict.md'));
+    const v = md?.match(/^# Verdict: \*\*(PASS|WARN|FAIL)\*\*/m);
+    if (!md || !v) continue;
+    const result = v[1] as Verdict['result'];
+    const want = result === 'PASS' ? null : result;
+    const problems: string[] = [];
+    for (const line of md.split('\n')) {
+      // | metric | now | previous | warn/fail | verdict | note |
+      const c = line.split('|').map((x) => x.trim());
+      if (c.length >= 7 && want && c[5] === want) problems.push(`${c[1]} ${c[2]}${c[6] ? ` (${c[6]})` : ''}`);
+    }
+    out.set(m[1]!, { result, run, problems }); // sorted by name = by time, so the newest run wins
+  }
+  return out;
+}
+
+const PLAIN = /^flash-images-build\d+(-clean)?$/;
+
 /** flash/flash-images-<tag>/ with SHA256SUMS (+ EXPANDED.tsv, DEVICE-COMMIT, flash-summary.txt). Symlinked aliases are skipped. */
-export async function listSets(flashDir: string): Promise<ImageSet[]> {
+export async function listSets(flashDir: string, reportsDir = join(dirname(flashDir), 'tests', 'reports')): Promise<ImageSet[]> {
   let names: string[];
   try {
     names = await readdir(flashDir);
   } catch {
     return [];
   }
+  const verdicts = await readVerdicts(reportsDir);
   const sets: ImageSet[] = [];
   for (const name of names.filter((n) => n.startsWith('flash-images-'))) {
     const dir = join(flashDir, name);
@@ -57,6 +87,7 @@ export async function listSets(flashDir: string): Promise<ImageSet[]> {
     const cm = commitLine.match(/^([0-9a-f]{7,40})\s+(.*)$/);
     const summary = await text(join(dir, 'flash-summary.txt'));
     const build = name.match(/build(\d+)/);
+    const verdict = verdicts.get(name.replace(/^flash-images-/, '')) ?? null;
     sets.push({
       tag: name,
       build: build ? Number(build[1]) : null,
@@ -65,11 +96,15 @@ export async function listSets(flashDir: string): Promise<ImageSet[]> {
       files,
       // The shell pipeline (build-test.sh / flash-clean.sh) always runs on the test unit. Runs of this tool
       // count through the units registry instead (src/core/units.ts, testedOnTestUnit).
-      verifiedOnTestUnit: !!summary && /^VERIFY OK$/m.test(summary),
+      // A FAIL verdict from the test pipeline overrules a clean readback.
+      verifiedOnTestUnit: !!summary && /^VERIFY OK$/m.test(summary) && verdict?.result !== 'FAIL',
+      verdict,
+      experiment: !PLAIN.test(name),
       modified: st.mtime.toISOString(),
     });
   }
-  return sets.sort((a, b) => (b.build ?? -1) - (a.build ?? -1) || b.modified.localeCompare(a.modified));
+  // Newest build first; at the same build number the plain set before its variants.
+  return sets.sort((a, b) => (b.build ?? -1) - (a.build ?? -1) || Number(a.experiment) - Number(b.experiment) || b.modified.localeCompare(a.modified));
 }
 
 export function setDir(flashDir: string, tag: string): string | null {

@@ -1,11 +1,14 @@
-// Update mode (PLAN.md §11): the newest tsv-dev on GitHub → an update image set → (the normal wizard) flash.
+// Update mode (PLAN.md §11): the newest build branch on GitHub → an update image set → (the normal wizard) flash.
+//
+// The fork keeps one branch per build (b40, b41, … b48; they fork off each other, so a newer one is not always
+// a fast-forward of the older one). "auto" follows the highest bNN branch; any other value is a fixed branch.
 //
 // The build runs on the build host through the project's own tools/remote.sh (tsv-builder container), with
-// the settings from its tools/local.env, exactly as build-test.sh does. The build tree is shared with other
-// work, so the job is careful with it:
+// the settings from its tools/local.env, and switches the tree exactly as tools/host-build.sh does: reset every
+// patched project and the kernel, check out the branch, apply that branch's patch queues from scratch (so no
+// patches of another branch stay in the tree). The build tree is shared with other work, so the job:
 //   - refuses while another build runs, or when tracked files in the device tree are modified;
-//   - never moves or resets a branch: it only checks out the target commit detached, and only if needed;
-//   - refuses when the tree has commits that GitHub doesn't (the build tree is ahead);
+//   - refuses when a local branch of that name has commits GitHub doesn't (checkout -B would drop them);
 //   - never starts a manifest resync (about an hour, rewrites the source tree) on its own.
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -20,6 +23,7 @@ export type { Commit, Job, Stage, StageId, UpdateStatus };
 export interface UpdateConfig {
   /** GitHub repo of the device tree, e.g. druby-luke/tsv-lineage (public; no token needed). */
   repo: string;
+  /** "auto" = the highest bNN branch; otherwise a branch name. */
   branch: string;
   /** The project's tools/ folder (remote.sh + local.env). null = building is off. */
   buildTools: string | null;
@@ -30,10 +34,34 @@ export interface UpdateConfig {
 
 const UA = { 'user-agent': 'thinksmart-flash', accept: 'application/vnd.github+json' };
 
-/** b38: … → build38; anything else gh-<short>. Matches the flash/ naming of build-test.sh. */
-export function tagFor(c: Commit): string {
-  const m = c.subject.match(/^b(\d+)\b/);
+/** Branch b48 → build48; else a subject "b38: …" → build38; anything else gh-<short>. The flash/ naming of build-test.sh. */
+export function tagFor(c: Commit, branch?: string): string {
+  const m = branch?.match(/^b(\d+)$/) ?? c.subject.match(/^b(\d+)\b/);
   return m ? `build${m[1]}` : `gh-${c.short}`;
+}
+
+/** The highest bNN branch name among `names`; null when there is none. */
+export function newestBuildBranch(names: string[]): string | null {
+  let best: { n: number; name: string } | null = null;
+  for (const name of names) {
+    const m = name.match(/^b(\d+)$/);
+    if (m && (!best || Number(m[1]) > best.n)) best = { n: Number(m[1]), name };
+  }
+  return best?.name ?? null;
+}
+
+/** cfg.branch, or for "auto" the highest bNN branch on GitHub (tsv-dev when there is none). */
+export async function resolveBranch(cfg: Pick<UpdateConfig, 'repo' | 'branch'>): Promise<string> {
+  if (cfg.branch && cfg.branch !== 'auto') return cfg.branch;
+  const names: string[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await fetch(`https://api.github.com/repos/${cfg.repo}/branches?per_page=100&page=${page}`, { headers: UA });
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    const list = (await r.json()) as { name: string }[];
+    names.push(...list.map((b) => b.name));
+    if (list.length < 100) break;
+  }
+  return newestBuildBranch(names) ?? 'tsv-dev';
 }
 
 function commitOf(x: { sha: string; html_url: string; commit: { message: string; committer: { date: string } } }): Commit {
@@ -74,7 +102,9 @@ export async function updateStatus(cfg: UpdateConfig, fresh = false): Promise<Up
     }
   }
   try {
-    const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${cfg.branch}`, { headers: UA });
+    const branch = await resolveBranch(cfg);
+    base.branch = branch;
+    const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${branch}`, { headers: UA });
     if (!r.ok) throw new Error(`GitHub ${r.status}`);
     const head = commitOf(await r.json());
     const sets = await localSets(cfg.flashDir);
@@ -88,7 +118,7 @@ export async function updateStatus(cfg: UpdateConfig, fresh = false): Promise<Up
         commits = j.commits.map(commitOf).reverse();
       }
     }
-    const value = { ...base, head: { ...head, tag: tagFor(head) }, localSet: hit ? hit.tag : null, newestLocal: newest && { tag: newest.tag, short: newest.short }, commits };
+    const value = { ...base, head: { ...head, tag: tagFor(head, branch) }, localSet: hit ? hit.tag : null, newestLocal: newest && { tag: newest.tag, short: newest.short }, commits };
     statusCache = { at: Date.now(), value };
     return value;
   } catch (e) {
@@ -181,16 +211,18 @@ export async function startBuild(cfg: UpdateConfig, sha: string, opts: { allowRe
   const env = await readLocalEnv(cfg.buildTools);
   if (!env?.TSV_HOST || !env.TSV_RROOT) throw new Error(`No TSV_HOST / TSV_RROOT in ${join(cfg.buildTools, 'local.env')}.`);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Expected a full commit SHA.');
+  const branch = await resolveBranch(cfg);
+  if (!/^[A-Za-z0-9._/-]+$/.test(branch)) throw new Error(`Odd branch name: ${branch}`);
   const r = await fetch(`https://api.github.com/repos/${cfg.repo}/commits/${sha}`, { headers: UA });
   if (!r.ok) throw new Error(`${sha.slice(0, 7)} is not on GitHub (${r.status}).`);
   const commit = commitOf(await r.json());
-  const tag = tagFor(commit);
+  const tag = tagFor(commit, branch);
   job = {
     id: `${Date.now()}`, sha, tag, subject: commit.subject, state: 'running', startedAt: Date.now(),
     stages: STAGES.map(([id, label]) => ({ id, label, status: 'pending', detail: '' })), log: [],
   };
   emit();
-  void runJob(cfg, env, commit, tag, !!opts.allowResync).catch(() => undefined);
+  void runJob(cfg, env, commit, branch, tag, !!opts.allowResync).catch(() => undefined);
   return job;
 }
 
@@ -203,7 +235,7 @@ export function cancelBuild(): boolean {
   return true;
 }
 
-async function runJob(cfg: UpdateConfig, env: Env, c: Commit, tag: string, allowResync: boolean): Promise<void> {
+async function runJob(cfg: UpdateConfig, env: Env, c: Commit, branch: string, tag: string, allowResync: boolean): Promise<void> {
   const remote = join(cfg.buildTools!, 'remote.sh');
   const inBox = (cmd: string, quiet = false) => run('bash', [remote, cmd], { quiet });
   const onHost = (cmd: string, quiet = false) => run('bash', [remote, '--host', cmd], { quiet });
@@ -242,32 +274,29 @@ async function runJob(cfg: UpdateConfig, env: Env, c: Commit, tag: string, allow
       for (const id of ['fetch', 'sync', 'build', 'images'] as StageId[]) stage(id, { status: 'skipped', detail: 'already built on the build host' });
     } else {
       // 2. fetch (no remote is added: the tree's origin may be upstream)
-      begin('fetch', `${cfg.repo} ${cfg.branch}`);
-      const f = await inBox(`cd ${DEV} && git fetch -q https://github.com/${cfg.repo}.git ${cfg.branch} && git cat-file -e ${c.sha}^{commit} && { git merge-base --is-ancestor HEAD ${c.sha} && echo FF || echo NOTFF; }`, true);
-      if (head !== c.sha && !/^FF$/m.test(f)) {
-        throw new JobError(`The build tree (${head.slice(0, 7)}) has commits that ${c.short} doesn't. Push them to GitHub or check out ${c.short} by hand; the tool won't move it.`);
+      begin('fetch', `${cfg.repo} ${branch}`);
+      const f = await inBox(`cd ${DEV} && git fetch -q https://github.com/${cfg.repo}.git ${branch} && git cat-file -e ${c.sha}^{commit} && if git rev-parse -q --verify refs/heads/${branch} >/dev/null; then git merge-base --is-ancestor refs/heads/${branch} ${c.sha} && echo LOCAL=FF || echo LOCAL=NOTFF; else echo LOCAL=NONE; fi`, true);
+      if (/NOTFF/.test(f)) {
+        throw new JobError(`The build tree has a local branch ${branch} with commits that ${c.short} doesn't. Push them to GitHub or rename that branch; the tool won't drop them.`);
       }
-      stage('fetch', { status: 'done', detail: head === c.sha ? 'tree already at this commit' : `${c.short} fetched, fast-forward` });
+      stage('fetch', { status: 'done', detail: `${branch} at ${c.short} fetched` });
 
-      // 3. sync level from the diff
-      begin('sync', 'manifest and patch changes');
+      // 3. switch the tree like tools/host-build.sh: reset patched projects + kernel, check out, patches from scratch
+      begin('sync', 'manifest check, patch queues');
       const changed = head === c.sha ? '' : await inBox(`cd ${DEV} && git diff --name-only ${head} ${c.sha}`, true);
-      const files = changed.split('\n').filter(Boolean);
-      const manifest = files.some((x) => x.startsWith('manifests/'));
-      const patches = files.some((x) => x.startsWith('patches/'));
+      const manifest = changed.split('\n').some((x) => x.startsWith('manifests/'));
       if (manifest && !allowResync) {
         throw new JobError('The manifest changed: this build needs a full resync (resync-upstream.sh, about an hour, rewrites the source tree). Start it with "Allow resync", or run it by hand.');
       }
-      if (head !== c.sha) await inBox(`cd ${DEV} && git checkout -q --detach ${c.sha} && git log --oneline -1`);
+      const resetPatched = `for p in $(find ${DEV}/patches -name '*.patch' -exec dirname {} \\; | sort -u | sed "s#^${DEV}/patches/##"); do [ -e "$p/.git" ] || continue; git -C "$p" reset -q --hard && git -C "$p" clean -fdq; done`;
+      await inBox(`set -e; ${resetPatched}; git -C kernel/mainline/msm8953-mainline reset -q --hard; git -C kernel/mainline/msm8953-mainline clean -fdq; git -C ${DEV} checkout -q -B ${branch} ${c.sha}; git -C ${DEV} log --oneline -1`);
       if (manifest) {
         logLine('resync-upstream.sh (long)…');
         await inBox('bash /work/tools/resync-upstream.sh');
-        stage('sync', { status: 'done', detail: 'full resync (manifest changed)' });
-      } else if (patches) {
-        await inBox(`set -e; for p in $(find ${DEV}/patches -name '*.patch' -exec dirname {} \\; | sort -u | sed "s#^${DEV}/patches/##"); do [ -e "$p/.git" ] || continue; git -C "$p" reset -q --hard && git -C "$p" clean -fdq && echo "reset $p"; done; bash ${DEV}/tools/apply-patches.sh /android`);
-        stage('sync', { status: 'done', detail: 'patch queues re-applied' });
+        stage('sync', { status: 'done', detail: `${branch} checked out · full resync (manifest changed)` });
       } else {
-        stage('sync', { status: files.length ? 'done' : 'skipped', detail: files.length ? `${files.length} files changed, no resync needed` : 'nothing changed' });
+        await inBox(`set -e; ${resetPatched}; bash ${DEV}/tools/apply-patches.sh /android > /work/${tag}-patches.log 2>&1 || { tail -5 /work/${tag}-patches.log; exit 1; }; echo patches applied`);
+        stage('sync', { status: 'done', detail: `${branch} checked out · patch queues applied from scratch` });
       }
 
       // 4. build, with the ninja progress from the log on the build host

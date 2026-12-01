@@ -4,7 +4,7 @@
 import type { Clock } from '../core/clock.ts';
 import { DEVICE, KNOWN_GOOD_LOADERS, SHIZUKU_APK } from '../core/device-profile.ts';
 import type { ImageFile, ImageSet, LoaderInfo } from '../core/types.ts';
-import type { Installed, Unit } from '../core/units.ts';
+import { isGoodInstall, type Installed, type Unit } from '../core/units.ts';
 import type { ApkKey, ApkRelease, BackupSummary, BackupWriter, Host, ImageVerifier } from '../host/host.ts';
 import type { SimScenario } from './scenarios.ts';
 
@@ -93,7 +93,7 @@ export class MemoryHost implements Host {
     const { adbSerial, ...inst } = run;
     if (adbSerial) u.adbSerial = adbSerial;
     u.history.push(inst);
-    if (inst.verified && inst.bootSeconds !== null) u.installed = inst;
+    if (isGoodInstall(inst)) u.installed = inst;
     return structuredClone(u);
   }
 

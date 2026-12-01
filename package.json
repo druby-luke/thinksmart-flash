@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "app:build": "vite build && node scripts/build-electron.mjs",
     "app": "pnpm app:build && electron .",
+    "mcp": "tsx mcp/server.ts",
     "dist": "pnpm app:build && electron-builder --linux AppImage deb rpm --win nsis --x64",
     "dist:linux": "pnpm app:build && electron-builder --linux AppImage deb rpm --x64",
     "dist:win": "pnpm app:build && electron-builder --win nsis --x64"
@@ -21,6 +22,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@noble/hashes": "^2.4.0",
     "@yume-chan/adb": "^2.6.4",
     "@yume-chan/adb-credential-web": "^2.1.0",
@@ -28,7 +30,8 @@
     "@yume-chan/android-bin": "^2.1.0",
     "@yume-chan/stream-extra": "^2.6.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

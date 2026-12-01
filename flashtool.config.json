@@ -6,7 +6,7 @@
   "loaderPath": "~/ThinkSmartView/image/prog_emmc_firehose_8953_ddr.mbn",
   "apkDir": "~/ThinkSmartView",
   "updateRepo": "druby-luke/tsv-lineage",
-  "updateBranch": "tsv-dev",
+  "updateBranch": "auto",
   "buildTools": "~/Projects/lenovothinksmart-android-update-ai/tools",
   "releaseRepo": "druby-luke/thinksmart-view-lineageos24"
 }

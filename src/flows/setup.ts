@@ -25,6 +25,26 @@ export const PRESETS: Record<'kiosk' | 'minimal', Omit<SetupOptions, 'owner' | '
   minimal: { ks: true, perms: true, appops: false, battery: false, a11y: false, notif: false, shizuku: false },
 };
 
+/** What the unit has now, read before the setup screen offers its choices (nothing is changed). */
+export interface DeviceSetup {
+  /** window_animation_scale as one of the offered values; null = not set (the build default, 0.5×) or another value. */
+  anim: AnimationScale | null;
+  animRaw: string;
+  /** Installed Kiosk Satellite versionName, null = not installed. */
+  ksVersion: string | null;
+  /** The ROM sets ro.kiosk_satellite.legacy_renderer=1 (b31+); KS 2026.11.38+ reads it, so the app setting isn't needed. */
+  legacyRendererByRom: boolean;
+}
+
+export async function readDeviceSetup(adb: AdbSession): Promise<DeviceSetup> {
+  const animRaw = (await adb.shell('settings get global window_animation_scale')).stdout.trim();
+  const n = Number(animRaw);
+  const anim: AnimationScale | null = animRaw === '' || animRaw === 'null' || Number.isNaN(n) ? null : n === 0 ? '0' : n === 0.5 ? '0.5' : n === 1 ? '1' : null;
+  const ks = (await adb.shell(`dumpsys package ${KS.pkg} | sed -n 's/^ *versionName=//p'`)).stdout.trim().split('\n')[0]!.trim();
+  const legacy = (await adb.getprop('ro.kiosk_satellite.legacy_renderer')).trim() === '1';
+  return { anim, animRaw, ksVersion: ks || null, legacyRendererByRom: legacy };
+}
+
 export interface SetupItemResult {
   id: string;
   status: 'done' | 'skipped' | 'failed';
